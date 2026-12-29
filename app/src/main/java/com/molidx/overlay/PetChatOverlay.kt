@@ -1,0 +1,541 @@
+package com.molidx.overlay
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.molidx.data.ChatMessage
+import com.molidx.data.ChatSession
+import com.molidx.ui.JasmineGreen
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/**
+ * 小茉莉的对话窗口：透明玻璃材质 + 对话消息流 + 表情包 + 圆角玻璃输入条。
+ * 小茉莉本体由桌面浮窗（JasmineView）承担，不再出现在窗口标题里。
+ * 顶部栏可拖动移动窗口，右下角可拖动缩放窗口。
+ */
+@Composable
+fun PetChatPanel(
+    messages: List<ChatMessage>,
+    personaName: String,
+    busy: Boolean,
+    darkMode: Boolean = false,
+    sessions: List<ChatSession> = emptyList(),
+    activeSessionId: String? = null,
+    onSend: (String) -> Unit,
+    onClose: () -> Unit,
+    onSwitchPersona: () -> Unit,
+    onNewChat: () -> Unit = {},
+    onSelectSession: (String) -> Unit = {},
+    onDeleteSession: (String) -> Unit = {},
+    onClearMessages: () -> Unit = {},
+    onMoveBy: (Int, Int) -> Unit = { _, _ -> },
+    onResizeBy: (Int, Int) -> Unit = { _, _ -> },
+) {
+    val glassTop = if (darkMode) Color(0xE61D3028) else Color(0xECFFFFFF)
+    val glassBottom = if (darkMode) Color(0xCC12201B) else Color(0xD8F4FBF8)
+    val edge = if (darkMode) Color(0x33FFFFFF) else Color(0xB8FFFFFF)
+    val ink = if (darkMode) Color(0xFFEAF6F0) else Color(0xFF1B3A2F)
+    val sub = if (darkMode) Color(0xFFA6CFBD) else Color(0xFF6B877A)
+    val accent = if (darkMode) Color(0xFF8FE0BC) else Color(0xFF2F8F6A)
+    val assistantBubble = if (darkMode) Color(0x26FFFFFF) else Color(0xE6FFFFFF)
+    val userTop = Color(0xFF2F8F6A)
+    val userBottom = if (darkMode) Color(0xFF47A882) else Color(0xFF58B994)
+    val inputBg = if (darkMode) Color(0x26FFFFFF) else Color(0xB3FFFFFF)
+    val chipBg = if (darkMode) Color(0x1FFFFFFF) else Color(0x14000000)
+
+    val listState = rememberLazyListState()
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
+
+    var input by remember { mutableStateOf("") }
+    var showEmoji by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
+    val canSend = input.isNotBlank() && !busy
+    val emojis = listOf(
+        "🥰", "😴", "🌸", "💗", "😳", "🎵", "✨", "🤔",
+        "😆", "🥺", "🌼", "💤", "😊", "👋", "🫶", "🍃",
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectDragGestures { change, drag ->
+                    change.consume()
+                    onMoveBy(drag.x.roundToInt(), drag.y.roundToInt())
+                }
+            }
+            .clip(RoundedCornerShape(28.dp))
+            .background(Brush.verticalGradient(listOf(glassTop, glassBottom)))
+            .border(1.dp, edge, RoundedCornerShape(28.dp)),
+    ) {
+        Column(Modifier.fillMaxSize().padding(14.dp)) {
+            // ---------- 顶部：标题与操作（整个窗口任意位置可拖动） ----------
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(chipBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("✿", fontSize = 15.sp, color = accent)
+                }
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("茉莉", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = accent)
+                        Spacer(Modifier.width(7.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(chipBg)
+                                .clickable { onSwitchPersona() }
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                personaName,
+                                fontSize = 10.sp,
+                                color = sub,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Text("拖动标题移动 · 右下角缩放", fontSize = 9.5.sp, color = sub.copy(alpha = 0.8f))
+                }
+                // 新对话
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(chipBg)
+                        .clickable { onNewChat() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("＋", fontSize = 17.sp, color = accent)
+                }
+                Spacer(Modifier.width(5.dp))
+                // 历史对话
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(if (showHistory) accent.copy(alpha = 0.2f) else chipBg)
+                        .clickable { showHistory = !showHistory },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("☰", fontSize = 15.sp, color = accent)
+                }
+                Spacer(Modifier.width(5.dp))
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(chipBg)
+                        .clickable { onClose() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("×", fontSize = 18.sp, color = sub)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+
+            // ---------- 消息流 ----------
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                if (messages.isEmpty()) {
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                            GlassBubble(
+                                text = "嗨～我是茉莉，抱着花来陪你啦。想聊点什么，或让我帮你解答什么问题？",
+                                color = ink,
+                                background = assistantBubble,
+                                edge = edge,
+                                isUser = false,
+                            )
+                        }
+                    }
+                }
+                items(messages, key = { it.id }) { m ->
+                    val isUser = m.role == "user"
+                    AnimatedVisibility(visible = true, enter = fadeIn() + slideInVertically { it / 3 }) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+                        ) {
+                            if (isUser && isEmojiSticker(m.content)) {
+                                // 纯表情消息按大号表情包呈现
+                                Text(
+                                    m.content.trim(),
+                                    fontSize = 32.sp,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            } else if (isUser) {
+                                GlassBubble(
+                                    text = m.content,
+                                    color = Color.White,
+                                    background = null,
+                                    edge = null,
+                                    isUser = true,
+                                    brush = Brush.horizontalGradient(listOf(userTop, userBottom)),
+                                )
+                            } else {
+                                GlassBubble(
+                                    text = m.content,
+                                    color = ink,
+                                    background = assistantBubble,
+                                    edge = edge,
+                                    isUser = false,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (busy) {
+                    item { ThinkingBubble(sub, edge) }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+
+            // ---------- 表情包面板 ----------
+            if (showEmoji) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(inputBg)
+                        .border(1.dp, edge.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        emojis.forEach { e ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        input = if (input.length < 120) input + e else input
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                            ) {
+                                Text(e, fontSize = 21.sp)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            // ---------- 玻璃输入条 ----------
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(if (showEmoji) accent.copy(alpha = 0.18f) else inputBg)
+                        .border(1.dp, edge.copy(alpha = 0.6f), CircleShape)
+                        .clickable { showEmoji = !showEmoji },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("☺", fontSize = 21.sp, color = accent)
+                }
+                Spacer(Modifier.width(8.dp))
+                BasicTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 14.sp, color = ink),
+                    cursorBrush = SolidColor(accent),
+                    modifier = Modifier
+                        .weight(1f)
+                        .onFocusChanged { if (it.isFocused) showEmoji = false }
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(inputBg)
+                        .border(1.dp, edge.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (input.isEmpty()) {
+                                Text("和茉莉说点什么…", fontSize = 13.sp, color = sub.copy(alpha = 0.85f))
+                            }
+                            inner()
+                        }
+                    },
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .alpha(if (canSend) 1f else 0.45f)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(JasmineGreen, Color(0xFF4FB58E))))
+                        .clickable(enabled = canSend) {
+                            val t = input.trim()
+                            if (t.isNotEmpty()) {
+                                onSend(t)
+                                input = ""
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("↑", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+        }
+
+        // ---------- 对话历史 / 数据管理（右上角按钮打开） ----------
+        if (showHistory) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            onMoveBy(drag.x.roundToInt(), drag.y.roundToInt())
+                        }
+                    }
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(if (darkMode) Color(0xF21A2C25) else Color(0xF7FFFFFF))
+                    .padding(12.dp),
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("对话历史", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = accent, modifier = Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(accent.copy(alpha = 0.16f))
+                                .clickable {
+                                    onNewChat()
+                                    showHistory = false
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text("＋ 新对话", fontSize = 11.sp, color = accent, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("共 ${sessions.size} 个会话 · 数据仅保存在本机", fontSize = 10.sp, color = sub, modifier = Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable { onClearMessages() }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                        ) {
+                            Text("清空当前", fontSize = 10.sp, color = sub)
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (sessions.isEmpty()) {
+                            item { Text("还没有历史对话", fontSize = 12.sp, color = sub) }
+                        }
+                        items(sessions, key = { it.id }) { s ->
+                            val active = s.id == activeSessionId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (active) accent.copy(alpha = 0.14f) else chipBg)
+                                    .clickable {
+                                        onSelectSession(s.id)
+                                        showHistory = false
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        (if (active) "● " else "") + s.title,
+                                        fontSize = 12.5.sp,
+                                        color = ink,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        "${s.messages.size} 条 · ${formatSessionTime(s.updatedAt)}",
+                                        fontSize = 10.sp,
+                                        color = sub,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { onDeleteSession(s.id) }
+                                        .padding(horizontal = 7.dp, vertical = 5.dp),
+                                ) {
+                                    Text("删除", fontSize = 10.sp, color = sub.copy(alpha = 0.9f))
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(chipBg)
+                                .clickable { showHistory = false }
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                        ) {
+                            Text("返回对话", fontSize = 11.sp, color = accent)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 右下角缩放手柄
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .size(26.dp)
+                .pointerInput(Unit) {
+                    detectDragGestures { change, drag ->
+                        change.consume()
+                        onResizeBy(drag.x.roundToInt(), drag.y.roundToInt())
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("◢", fontSize = 12.sp, color = sub.copy(alpha = 0.55f))
+        }
+    }
+}
+
+private fun isEmojiSticker(text: String): Boolean {
+    val t = text.trim()
+    if (t.isEmpty() || t.length > 6) return false
+    if (t.length > 4) return false
+    return t.none { it.isLetterOrDigit() } && t.any { it.code > 0x2000 }
+}
+
+/** 玻璃对话气泡：助手为半透明浅色玻璃，用户为绿色渐变 */
+@Composable
+private fun GlassBubble(
+    text: String,
+    color: Color,
+    background: Color?,
+    edge: Color?,
+    isUser: Boolean,
+    brush: Brush? = null,
+) {
+    val shape = if (isUser) {
+        RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 6.dp, bottomStart = 18.dp)
+    } else {
+        RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 6.dp)
+    }
+    var modifier = Modifier
+        .widthIn(max = if (isUser) 240.dp else 250.dp)
+        .clip(shape)
+    modifier = if (brush != null) {
+        modifier.background(brush)
+    } else {
+        modifier.background(background ?: Color.Transparent)
+    }
+    if (edge != null) modifier = modifier.border(1.dp, edge, shape)
+    Box(modifier = modifier.padding(horizontal = 13.dp, vertical = 9.dp)) {
+        Text(text, fontSize = 13.5.sp, lineHeight = 20.sp, color = color)
+    }
+}
+
+/** 三点跳动的「茉莉正在想…」玻璃气泡 */
+@Composable
+private fun ThinkingBubble(sub: Color, edge: Color) {
+    val infinite = androidx.compose.animation.core.rememberInfiniteTransition(label = "thinking")
+    val a1 by infinite.animateFloat(
+        0.3f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(500), androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "a1",
+    )
+    val a2 by infinite.animateFloat(
+        0.3f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(500, 120), androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "a2",
+    )
+    val a3 by infinite.animateFloat(
+        0.3f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(500, 240), androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "a3",
+    )
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0x1AFFFFFF))
+            .border(1.dp, edge, RoundedCornerShape(16.dp))
+            .padding(horizontal = 13.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("茉莉正在想", fontSize = 12.sp, color = sub)
+        Text(" ·", fontSize = 14.sp, color = sub.copy(alpha = a1))
+        Text("·", fontSize = 14.sp, color = sub.copy(alpha = a2))
+        Text("·", fontSize = 14.sp, color = sub.copy(alpha = a3))
+    }
+}
+
+private fun formatSessionTime(ms: Long): String =
+    runCatching { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(ms)) }.getOrDefault("")

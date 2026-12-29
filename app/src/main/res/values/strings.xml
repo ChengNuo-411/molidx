@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">molidx · 茉莉花</string>
+    <string name="channel_overlay">茉莉花悬浮窗</string>
+    <string name="channel_capture">截屏解释</string>
+    <string name="overlay_notification_title">茉莉花正在常驻</string>
+    <string name="overlay_notification_text">点击返回 molidx 设置</string>
+    <string name="capture_notification_title">截屏解释进行中</string>
+    <string name="a11y_desc">用于读取你在任意 App 中选中的文字，配合茉莉花桌宠对话、查词与解题。选区与截图仅在本机处理，只有你主动查询的内容会发给模型。</string>
+    <string name="disclaimer">解释由模型生成，请以权威资料为准。</string>
+</resources>
