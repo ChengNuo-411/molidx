@@ -28,6 +28,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,11 +48,14 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.molidx.data.ChatMessage
 import com.molidx.data.ChatSession
+import com.molidx.shared.Prompts
 import com.molidx.ui.JasmineGreen
+import com.molidx.ui.MathRichText
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -66,12 +71,15 @@ fun PetChatPanel(
     messages: List<ChatMessage>,
     personaName: String,
     busy: Boolean,
+    streaming: String = "",
+    thinkingMode: String = Prompts.THINKING_AUTO,
     darkMode: Boolean = false,
     sessions: List<ChatSession> = emptyList(),
     activeSessionId: String? = null,
     onSend: (String) -> Unit,
     onClose: () -> Unit,
     onSwitchPersona: () -> Unit,
+    onPickThinking: (String) -> Unit = {},
     onNewChat: () -> Unit = {},
     onSelectSession: (String) -> Unit = {},
     onDeleteSession: (String) -> Unit = {},
@@ -92,13 +100,15 @@ fun PetChatPanel(
     val chipBg = if (darkMode) Color(0x1FFFFFFF) else Color(0x14000000)
 
     val listState = rememberLazyListState()
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(messages.size, streaming.length, busy) {
+        val last = messages.size + if (busy) 1 else 0
+        if (last > 0) runCatching { listState.animateScrollToItem(last - 1) }
     }
 
     var input by remember { mutableStateOf("") }
     var showEmoji by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
+    var showThinking by remember { mutableStateOf(false) }
     val canSend = input.isNotBlank() && !busy
     val emojis = listOf(
         "🥰", "😴", "🌸", "💗", "😳", "🎵", "✨", "🤔",
@@ -152,8 +162,23 @@ fun PetChatPanel(
                                 maxLines = 1,
                             )
                         }
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (showThinking) accent.copy(alpha = 0.2f) else chipBg)
+                                .clickable { showThinking = !showThinking }
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                "思考: ${Prompts.thinkingLabel(thinkingMode)}",
+                                fontSize = 9.5.sp,
+                                color = sub,
+                                maxLines = 1,
+                            )
+                        }
                     }
-                    Text("拖动标题移动 · 右下角缩放", fontSize = 9.5.sp, color = sub.copy(alpha = 0.8f))
+                    Text("任意位置拖动 · 右下角缩放 · 点「思考」调强度", fontSize = 9.5.sp, color = sub.copy(alpha = 0.8f))
                 }
                 // 新对话
                 Box(
@@ -188,6 +213,27 @@ fun PetChatPanel(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text("×", fontSize = 18.sp, color = sub)
+                }
+            }
+            if (showThinking) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Prompts.THINKING_LEVELS.forEach { id ->
+                        val picked = id == thinkingMode
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (picked) accent.copy(alpha = 0.22f) else chipBg)
+                                .border(1.dp, if (picked) accent.copy(alpha = 0.6f) else Color.Transparent, RoundedCornerShape(50))
+                                .clickable { onPickThinking(id) }
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        ) {
+                            Text(Prompts.thinkingLabel(id), fontSize = 10.sp, color = if (picked) accent else sub)
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -247,7 +293,21 @@ fun PetChatPanel(
                     }
                 }
                 if (busy) {
-                    item { ThinkingBubble(sub, edge) }
+                    if (streaming.isNotBlank()) {
+                        item {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                                GlassBubble(
+                                    text = streaming,
+                                    color = ink,
+                                    background = assistantBubble,
+                                    edge = edge,
+                                    isUser = false,
+                                )
+                            }
+                        }
+                    } else {
+                        item { ThinkingBubble(sub, edge) }
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -301,6 +361,14 @@ fun PetChatPanel(
                     value = input,
                     onValueChange = { input = it },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = {
+                        val t = input.trim()
+                        if (t.isNotEmpty() && !busy) {
+                            onSend(t)
+                            input = ""
+                        }
+                    }),
                     textStyle = TextStyle(fontSize = 14.sp, color = ink),
                     cursorBrush = SolidColor(accent),
                     modifier = Modifier
@@ -499,7 +567,12 @@ private fun GlassBubble(
     }
     if (edge != null) modifier = modifier.border(1.dp, edge, shape)
     Box(modifier = modifier.padding(horizontal = 13.dp, vertical = 9.dp)) {
-        Text(text, fontSize = 13.5.sp, lineHeight = 20.sp, color = color)
+        MathRichText(
+            text = text,
+            color = color,
+            fontSize = 13.5.sp,
+            lineHeight = 20.sp,
+        )
     }
 }
 

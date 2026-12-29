@@ -6,8 +6,10 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
-import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.app.Service
 import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.Build
@@ -35,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -67,6 +70,7 @@ import com.molidx.capture.CaptureService
 import com.molidx.data.ChatMessage
 import com.molidx.data.ChatSession
 import com.molidx.data.SettingsStore
+import com.molidx.shared.Prompts
 import com.molidx.shared.SolveResultParser
 import com.molidx.ui.JasmineGreen
 import com.molidx.ui.MathRichText
@@ -117,6 +121,8 @@ class JasmineOverlayService : Service() {
     private val chatMessages = mutableStateListOf<ChatMessage>()
     private val personaName = mutableStateOf("茉莉 · 桌宠搭子")
     private val chatBusy = mutableStateOf(false)
+    private val chatStreaming = mutableStateOf("")
+    private val thinkingMode = mutableStateOf(Prompts.THINKING_AUTO)
     private val personaNames = mutableStateListOf<String>()
     private val personaIds = mutableStateListOf<String>()
     private val resultTitle = mutableStateOf("")
@@ -165,6 +171,7 @@ class JasmineOverlayService : Service() {
                 personaPickerView?.alpha = s.panelAlpha
                 dropletView?.alpha = s.panelAlpha
                 resultDark.value = s.darkMode
+                thinkingMode.value = s.thinkingMode
                 refreshPersonaName()
                 if (resultView != null) resultView?.setContent { resultContentFull() }
             }
@@ -190,11 +197,17 @@ class JasmineOverlayService : Service() {
                     }
                     is AppBus.Event.PetReply -> {
                         chatBusy.value = event.text == LOADING_TEXT
-                        if (event.text != LOADING_TEXT) {
+                        if (event.text == LOADING_TEXT) {
+                            chatStreaming.value = ""
+                        } else {
+                            chatStreaming.value = ""
                             reloadChatMessages()
-                            Haptics.done(this@JasmineOverlayService)
+                            if (event.ok) Haptics.done(this@JasmineOverlayService)
                             if (state != JasmineState.PET_CHAT) showResult("茉莉", event.text)
                         }
+                    }
+                    is AppBus.Event.PetDelta -> {
+                        chatStreaming.value = event.text
                     }
                     is AppBus.Event.RegionCaptured -> {
                         // 以事件携带的图片为准，避免连续框选时静态字段被下一次截图覆盖
@@ -226,6 +239,20 @@ class JasmineOverlayService : Service() {
                         } else if (!event.ok) {
                             Haptics.error(this@JasmineOverlayService)
                             showResult("提示", event.message)
+                        }
+                    }
+                    is AppBus.Event.SolveProgress -> {
+                        // 流式增量：先以纯文本实时显示已生成内容，最终 SolveResult 再用公式渲染
+                        if (resultView != null && resultBody.value != event.text) {
+                            resultBody.value = event.text
+                        }
+                    }
+                    is AppBus.Event.CaptureCancelled -> {
+                        if (state == JasmineState.CAPTURE) {
+                            val restore = captureReturnState
+                            captureReturnState = JasmineState.DEFAULT
+                            jasmineView.visibility = View.VISIBLE
+                            applyState(if (restore == JasmineState.PET_CHAT) JasmineState.PET_CHAT else JasmineState.DEFAULT)
                         }
                     }
                     is AppBus.Event.DismissOverlayPanel -> closeAllPanels()
@@ -481,15 +508,32 @@ class JasmineOverlayService : Service() {
             messages = chatMessages,
             personaName = personaName.value,
             busy = chatBusy.value,
+            streaming = chatStreaming.value,
+            thinkingMode = thinkingMode.value,
             darkMode = settings.current().darkMode,
             onSend = { text ->
                 petIdle.notice()
+                // 立即把用户消息放进对话流并进入「正在想」状态，不等模型返回
+                chatMessages.add(
+                    ChatMessage(
+                        role = "user",
+                        content = text,
+                        mode = "pet",
+                        personaId = settings.current().activePersonaId,
+                    )
+                )
+                chatBusy.value = true
+                chatStreaming.value = ""
                 bus.emit(AppBus.Event.PetSend(text, "pet", bus.activeSessionId.value))
             },
             sessions = chatSessions,
             activeSessionId = activeSessionState.value,
             onClose = { Haptics.tap(this); hideChat() },
             onSwitchPersona = { showPersonaPicker() },
+            onPickThinking = { id ->
+                settings.update { it.copy(thinkingMode = id) }
+                Toast.makeText(this@JasmineOverlayService, "思考强度：${Prompts.thinkingLabel(id)}", Toast.LENGTH_SHORT).show()
+            },
             onNewChat = {
                 scope.launch {
                     val container = MainApp.container(this@JasmineOverlayService)
@@ -695,6 +739,19 @@ class JasmineOverlayService : Service() {
                         maxLines = 1,
                     )
                     Box(
+                        Modifier.clip(RoundedCornerShape(12.dp))
+                            .background(if (dark) ComposeColor(0x22FFFFFF) else ComposeColor(0x12000000))
+                            .clickable {
+                                Haptics.tap(this@JasmineOverlayService)
+                                copyResultText()
+                            }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("复制", fontSize = 12.sp, color = sub)
+                    }
+                    Spacer(Modifier.size(6.dp))
+                    Box(
                         Modifier.size(30.dp).clip(CircleShape)
                             .background(if (dark) ComposeColor(0x22FFFFFF) else ComposeColor(0x14000000))
                             .clickable { Haptics.tap(this@JasmineOverlayService); closeAllPanels() },
@@ -710,12 +767,14 @@ class JasmineOverlayService : Service() {
                     if (resultSolve.value) {
                         SolveResultContent(raw = resultBody.value, fg = fg, sub = sub, accent = accent)
                     } else {
-                        Text(
-                            resultBody.value,
-                            fontSize = 14.sp,
-                            color = fg,
-                            lineHeight = 22.sp,
-                        )
+                        SelectionContainer {
+                            Text(
+                                resultBody.value,
+                                fontSize = 14.sp,
+                                color = fg,
+                                lineHeight = 22.sp,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -943,6 +1002,14 @@ class JasmineOverlayService : Service() {
         if (view == null) return
         runCatching { wm.removeView(view) }
         overlayOwners.remove(view)?.destroy()
+    }
+
+    private fun copyResultText() {
+        val text = resultBody.value
+        if (text.isBlank()) return
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("茉莉结果", text))
+        Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show()
     }
 
     private fun closeAllPanels() {

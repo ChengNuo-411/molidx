@@ -124,4 +124,31 @@ class SharedCoreTest {
         assertEquals("deepseek-v4-pro", ProviderPresets.pickModel("deepseek", "deepseek-v4-pro", fetched))
         assertEquals("deepseek-flash", ProviderPresets.pickModel("deepseek", "unknown", fetched))
     }
+
+    @Test
+    fun solveAgent_repairsBrokenFormatting() {
+        val bad = "**3. 反偏**\n```\n答案：${'$'}${'$'}x=1\n解析：见上\n```"
+        assertTrue(SolveAgent.needsRepair(bad))
+        val fixed = SolveAgent.sanitizeFormatting(bad)
+        assertFalse(fixed.contains("**"))
+        assertFalse(fixed.contains("```"))
+        assertTrue(fixed.contains("反偏"))
+    }
+
+    @Test
+    fun thinkingLevels_resolveForDeepSeek() {
+        assertEquals("低", Prompts.thinkingLabel("low"))
+        assertEquals("自动", Prompts.thinkingLabel("bogus"))
+        assertEquals("low", Prompts.resolveThinking("auto", solve = false))
+        assertEquals("high", Prompts.resolveThinking("auto", solve = true))
+        assertEquals("off", Prompts.resolveThinking("off", solve = true))
+        assertEquals("max", Prompts.resolveThinking("max", solve = false))
+    }
+
+    @Test
+    fun solveAgent_acceptsWellFormedOutput() {
+        val good = "【答案】\\( x = 2 \\)\n【解析】移项得 \\( x = 2 \\)"
+        val normalized = SolveResultParser.normalizeMathDelimiters(good)
+        assertFalse(SolveAgent.needsRepair(normalized))
+    }
 }

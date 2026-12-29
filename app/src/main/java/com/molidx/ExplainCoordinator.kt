@@ -12,6 +12,7 @@ import com.molidx.shared.Card
 import com.molidx.shared.ChatClient
 import com.molidx.shared.DeepSeekClient
 import com.molidx.shared.Prompts
+import com.molidx.shared.SolveAgent
 import com.molidx.shared.Srs
 import com.molidx.shared.WordRanker
 import com.molidx.shared.isTermLike
@@ -57,6 +58,12 @@ class ExplainCoordinator(
                         dropletJob?.cancel()
                         dropletJob = scope.launch { handleDroplet(event, generation) }
                     }
+                    is AppBus.Event.RegionCaptured, is AppBus.Event.StartCapture -> {
+                        // 新一次截屏/框选开始：立即作废上一次还在跑的 OCR/解题任务
+                        dropletGeneration.incrementAndGet()
+                        dropletJob?.cancel()
+                        dropletJob = null
+                    }
                     else -> Unit
                 }
             }
@@ -75,6 +82,7 @@ class ExplainCoordinator(
             model = s.model,
             apiBase = s.apiBase,
             protocol = ApiProtocol.fromId(s.apiProtocol),
+            reasoningEffort = Prompts.resolveThinking(s.thinkingMode, false),
         )
         when (result) {
             is DeepSeekClient.Result.Ok -> {
@@ -107,10 +115,12 @@ class ExplainCoordinator(
             val result = ChatClient.chat(
                 apiKey = settings.apiKey(),
                 model = s.model,
-                systemPrompt = persona.systemPrompt,
+                systemPrompt = persona.systemPrompt + CHAT_FORMAT_SUFFIX,
                 history = history,
                 apiBase = s.apiBase,
                 protocol = ApiProtocol.fromId(s.apiProtocol),
+                reasoningEffort = Prompts.resolveThinking(s.thinkingMode, false),
+                onDelta = { partial -> bus.emit(AppBus.Event.PetDelta(partial, mode)) },
             )
             when (result) {
                 is ChatClient.Result.Ok -> {
@@ -164,51 +174,46 @@ class ExplainCoordinator(
                 val protocol = ApiProtocol.fromId(s.apiProtocol)
                 val visionModel = s.visionModel.ifBlank { s.model }
                 // OCR 与视觉模型调用并行：V4.1-Flash 原生多模态通常直接出答案，
-                // OCR 仅在模型调用失败时用于纯文本回退。
+                // OCR 仅在视觉调用失败时用于纯文本回退和结果留档。
                 val ocrJob = if (event.ocrText.isNullOrBlank()) {
                     scope.async(Dispatchers.IO) { ocrFullText(event.bitmap) }
                 } else null
-                val imageResult = ChatClient.solveWithImage(
+                val result = SolveAgent.solve(
                     apiKey = settings.apiKey(),
-                    model = visionModel,
+                    model = s.model,
+                    visionModel = visionModel,
                     bitmap = event.bitmap,
                     ocrText = event.ocrText,
                     apiBase = s.apiBase,
                     protocol = protocol,
+                    reasoningEffort = Prompts.resolveThinking(s.thinkingMode, true),
+                    onProgress = { text -> if (!stale()) bus.emit(AppBus.Event.SolveProgress(text)) },
                 )
-                val ocrText = event.ocrText?.takeIf { it.isNotBlank() } ?: ocrJob?.await().orEmpty()
-                // 默认端点可能不支持 image_url 或视觉模型名：只要本地 OCR 拿到了题目文字，
-                // 就自动退化为纯文本分步解题，保证截图「解题」可用。
-                val result = if (imageResult is ChatClient.Result.Err) {
-                    val ocr = ocrText.trim()
-                    if (ocr.isNotEmpty()) {
-                        val fallback = ChatClient.chat(
-                            apiKey = settings.apiKey(),
-                            model = s.model,
-                            systemPrompt = Prompts.SOLVE_SYSTEM_PROMPT,
-                            history = listOf(ChatClient.Msg("user", "请解答下面这道题：\n$ocr")),
-                            apiBase = s.apiBase,
-                            protocol = protocol,
-                        )
-                        if (fallback is ChatClient.Result.Ok) fallback else imageResult
-                    } else imageResult
-                } else imageResult
+                // OCR 可能比视觉模型慢：只有真正需要留档/兜底时才等待结果
+                val ocrText = event.ocrText?.takeIf { it.isNotBlank() }
+                    ?: if (result is SolveAgent.Result.Err) ocrJob?.await().orEmpty() else ""
+                ocrJob?.cancel()
                 val session = chats.activeOrDefault(bus.activeSessionId.value)
                 bus.setActiveSession(session.id)
                 if (stale()) return
                 when (result) {
-                    is ChatClient.Result.Ok -> {
+                    is SolveAgent.Result.Ok -> {
                         chats.append(session.id, ChatMessage(role = "user", content = "[解题] ${ocrText.take(60).ifBlank { "图中题目" }}", mode = "solve"))
                         chats.append(session.id, ChatMessage(role = "assistant", content = result.text, mode = "solve"))
                         bus.emit(AppBus.Event.SolveResult(result.text, true))
                     }
-                    is ChatClient.Result.Err -> {
+                    is SolveAgent.Result.Err -> {
                         bus.emit(AppBus.Event.SolveResult(result.message, false))
                         bus.emit(AppBus.Event.Toast(result.message))
                     }
                 }
             }
         }
+    }
+
+    private companion object {
+        /** 桌宠聊天同样要求模型输出可渲染的公式，避免聊天里出现原始 LaTeX/$$ 文本 */
+        const val CHAT_FORMAT_SUFFIX = "\n\n排版要求：数学公式统一用 $$...$$ 包裹（行内公式也用 $$...$$），不要输出 Markdown 代码块、** 加粗、ASCII 字符画或 \\begin / \\end 环境。"
     }
 
     /** 评分并写回 SM-2 复习状态 */

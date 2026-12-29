@@ -38,7 +38,25 @@ object LlmClient {
         val model: String,
         val temperature: Double = Prompts.TEMPERATURE,
         val timeoutMs: Int = Prompts.TIMEOUT_MS,
+        /** 思考强度：null=不传；off/low/high/max 会按协议映射到对应接口参数 */
+        val reasoningEffort: String? = null,
     )
+
+    private fun isDeepSeek(base: String): Boolean = base.contains("deepseek", ignoreCase = true)
+
+    /** 把思考强度写入 OpenAI Chat Completions 请求体（流式与非流式共用） */
+    private fun applyOpenAIReasoning(cfg: Cfg, base: String, body: JSONObject) {
+        val effort = cfg.reasoningEffort?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return
+        if (isDeepSeek(base)) {
+            if (effort == "off") {
+                body.put("thinking", JSONObject().put("type", "disabled"))
+            } else {
+                body.put("thinking", JSONObject().put("type", "enabled"))
+                body.put("reasoning_effort", effort)
+            }
+        }
+        // 非 DeepSeek 的 OpenAI 兼容服务大多不认 reasoning_effort / thinking，交错会直接 400，这里只对 DeepSeek 发放。
+    }
 
     fun normalizeKey(raw: String): String = raw.trim().filterNot { it.isWhitespace() }
 
@@ -58,6 +76,7 @@ object LlmClient {
         systemPrompt: String,
         history: List<Msg>,
         image: Bitmap? = null,
+        onDelta: ((String) -> Unit)? = null,
     ): Result = withContext(Dispatchers.IO) {
         val keyErr = keyError(cfg.apiKey)
         if (keyErr != null) return@withContext Result.Err(keyErr)
@@ -67,7 +86,11 @@ object LlmClient {
         val base = cfg.apiBase.trim().trimEnd('/')
         try {
             when (cfg.protocol) {
-                ApiProtocol.OPENAI -> callOpenAI(cfg, key, base, systemPrompt, history, image)
+                ApiProtocol.OPENAI -> if (onDelta != null) {
+                    callOpenAIStream(cfg, key, base, systemPrompt, history, image, onDelta)
+                } else {
+                    callOpenAI(cfg, key, base, systemPrompt, history, image)
+                }
                 ApiProtocol.OPENAI_RESPONSES -> callResponses(cfg, key, base, systemPrompt, history, image)
                 ApiProtocol.ANTHROPIC -> callAnthropic(cfg, key, base, systemPrompt, history, image)
                 ApiProtocol.GEMINI -> callGemini(cfg, key, base, systemPrompt, history, image)
@@ -103,6 +126,7 @@ object LlmClient {
             put("temperature", cfg.temperature)
             put("stream", false)
             put("messages", messages)
+            applyOpenAIReasoning(cfg, base, this)
         }
         val (code, raw) = requestJson(url, "POST", mapOf("Authorization" to "Bearer $key"), body, cfg.timeoutMs)
         if (code !in 200..299) return httpError(code, raw)
@@ -119,6 +143,126 @@ object LlmClient {
             else -> ""
         }
         return if (text.isBlank()) Result.Err("模型没有返回内容，请重试或换一个模型") else Result.Ok(text.trim())
+    }
+
+    /**
+     * OpenAI 兼容协议流式调用（SSE）：边收边把已生成的全文回调给界面，首字等待时间大幅缩短。
+     * 服务端若忽略 stream=true 直接返回 JSON，也能正确解析。
+     */
+    private fun callOpenAIStream(
+        cfg: Cfg, key: String, base: String, systemPrompt: String, history: List<Msg>,
+        image: Bitmap?, onDelta: (String) -> Unit,
+    ): Result {
+        val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+        val img = image?.let { "data:image/jpeg;base64," + jpegBase64(it) }
+        val messages = JSONArray()
+        if (systemPrompt.isNotBlank()) {
+            messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
+        }
+        history.forEachIndexed { idx, m ->
+            val isImageMsg = idx == history.lastIndex && m.role == "user" && img != null
+            if (isImageMsg) {
+                val content = JSONArray().apply {
+                    put(JSONObject().put("type", "text").put("text", m.content))
+                    put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", img)))
+                }
+                messages.put(JSONObject().put("role", "user").put("content", content))
+            } else {
+                messages.put(JSONObject().put("role", m.role).put("content", m.content))
+            }
+        }
+        val body = JSONObject().apply {
+            put("model", cfg.model)
+            put("temperature", cfg.temperature)
+            put("stream", true)
+            put("messages", messages)
+            applyOpenAIReasoning(cfg, base, this)
+        }
+        val partial = StringBuilder()
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = cfg.timeoutMs
+            readTimeout = cfg.timeoutMs
+            setRequestProperty("Authorization", "Bearer $key")
+            setRequestProperty("Accept", "text/event-stream")
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            doOutput = true
+        }
+        try {
+            conn.outputStream.use { it.write(body.toString().toByteArray(StandardCharsets.UTF_8)) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val raw = conn.errorStream?.use { s ->
+                    BufferedReader(InputStreamReader(s, StandardCharsets.UTF_8)).use { it.readText() }
+                } ?: ""
+                return httpError(code, raw)
+            }
+            val contentType = conn.contentType ?: ""
+            if (!contentType.contains("event-stream", ignoreCase = true)) {
+                val raw = conn.inputStream.use { s ->
+                    BufferedReader(InputStreamReader(s, StandardCharsets.UTF_8)).use { it.readText() }
+                }
+                val text = parseOpenAIText(raw)
+                if (text.isBlank()) return Result.Err("模型没有返回内容，请重试或换一个模型")
+                runCatching { onDelta(text) }
+                return Result.Ok(text)
+            }
+            BufferedReader(InputStreamReader(conn.inputStream, StandardCharsets.UTF_8)).use { reader ->
+                var lastEmit = 0L
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data == "[DONE]") break
+                    val j = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                    val delta = j.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
+                    val content = delta?.opt("content")
+                    when (content) {
+                        is String -> partial.append(content)
+                        is JSONArray -> for (i in 0 until content.length()) {
+                            partial.append(content.optJSONObject(i)?.optString("text").orEmpty())
+                        }
+                    }
+                    val now = System.currentTimeMillis()
+                    if (partial.isNotEmpty() && now - lastEmit > 40L) {
+                        lastEmit = now
+                        val snapshot = partial.toString()
+                        runCatching { onDelta(snapshot) }
+                    }
+                }
+            }
+            val text = partial.toString().trim()
+            if (text.isBlank()) return Result.Err("模型没有返回内容，请重试或换一个模型")
+            runCatching { onDelta(text) }
+            return Result.Ok(text)
+        } catch (e: Exception) {
+            // 连接中途断开但已经收到部分内容：保留已生成的部分，避免整段白等
+            val snapshot = partial.toString().trim()
+            if (snapshot.isNotBlank()) {
+                runCatching { onDelta(snapshot) }
+                return Result.Ok(snapshot)
+            }
+            throw e
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun parseOpenAIText(raw: String): String {
+        val j = runCatching { JSONObject(raw) }.getOrNull() ?: return ""
+        val content = j.optJSONArray("choices")?.optJSONObject(0)
+            ?.optJSONObject("message")?.opt("content")
+        val text = when (content) {
+            is String -> content
+            is JSONArray -> buildString {
+                for (i in 0 until content.length()) {
+                    val part = content.optJSONObject(i) ?: continue
+                    append(part.optString("text"))
+                }
+            }
+            else -> ""
+        }
+        return text.trim()
     }
 
     private fun callResponses(
@@ -147,6 +291,14 @@ object LlmClient {
             if (systemPrompt.isNotBlank()) put("instructions", systemPrompt)
             put("input", input)
             put("stream", false)
+            if (isDeepSeek(base)) cfg.reasoningEffort?.let { effort ->
+                val e = when {
+                    effort == "off" -> "none"
+                    effort == "max" -> "max"
+                    else -> effort
+                }
+                put("reasoning", JSONObject().put("effort", e))
+            }
         }
         val (code, raw) = requestJson(url, "POST", mapOf("Authorization" to "Bearer $key"), body, cfg.timeoutMs)
         if (code !in 200..299) return httpError(code, raw)
@@ -211,6 +363,16 @@ object LlmClient {
             put("temperature", cfg.temperature)
             if (systemPrompt.isNotBlank()) put("system", systemPrompt)
             put("messages", messages)
+            cfg.reasoningEffort?.let { effort ->
+                if (isDeepSeek(base)) {
+                    if (effort == "off") {
+                        put("thinking", JSONObject().put("type", "disabled"))
+                    } else {
+                        put("thinking", JSONObject().put("type", "enabled"))
+                        put("output_config", JSONObject().put("effort", effort))
+                    }
+                }
+            }
         }
         val headers = mapOf(
             "x-api-key" to key,
@@ -260,7 +422,17 @@ object LlmClient {
                 )
             }
             put("contents", contents)
-            put("generationConfig", JSONObject().put("temperature", cfg.temperature))
+            val gen = JSONObject().put("temperature", cfg.temperature)
+            if (isDeepSeek(base)) cfg.reasoningEffort?.let { effort ->
+                val budget = when (effort) {
+                    "off" -> 0
+                    "low" -> 512
+                    "high" -> 4096
+                    else -> 8192
+                }
+                gen.put("thinkingConfig", JSONObject().put("thinkingBudget", budget))
+            }
+            put("generationConfig", gen)
         }
         val (code, raw) = requestJson(url, "POST", emptyMap(), body, cfg.timeoutMs)
         if (code !in 200..299) return httpError(code, raw)
@@ -349,33 +521,41 @@ object LlmClient {
     private fun requestJson(
         url: String, method: String, headers: Map<String, String>, body: JSONObject?, timeoutMs: Int,
     ): Pair<Int, String> {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = timeoutMs
-            readTimeout = timeoutMs
-            headers.forEach { (k, v) -> setRequestProperty(k, v) }
-            if (body != null) {
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        var lastError: Exception? = null
+        // 断连自动重试一次：移动网络偶发 reset/超时很常见，避免直接报错让用户重发
+        repeat(2) { attempt ->
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                if (body != null) {
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                }
+            }
+            try {
+                if (body != null) {
+                    conn.outputStream.use { it.write(body.toString().toByteArray(StandardCharsets.UTF_8)) }
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val raw = stream?.use { s ->
+                    BufferedReader(InputStreamReader(s, StandardCharsets.UTF_8)).use { it.readText() }
+                } ?: ""
+                return code to raw
+            } catch (e: Exception) {
+                lastError = e
+                if (attempt == 0) runCatching { Thread.sleep(350) }
+            } finally {
+                conn.disconnect()
             }
         }
-        try {
-            if (body != null) {
-                conn.outputStream.use { it.write(body.toString().toByteArray(StandardCharsets.UTF_8)) }
-            }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val raw = stream?.use { s ->
-                BufferedReader(InputStreamReader(s, StandardCharsets.UTF_8)).use { it.readText() }
-            } ?: ""
-            return code to raw
-        } finally {
-            conn.disconnect()
-        }
+        throw lastError ?: IllegalStateException("请求失败")
     }
 
     private fun jpegBase64(bitmap: Bitmap): String {
-        val maxSide = 1280
+        val maxSide = 1152
         val scale = minOf(1f, maxSide.toFloat() / maxOf(bitmap.width, bitmap.height))
         val scaled = if (scale < 1f) {
             Bitmap.createScaledBitmap(
@@ -386,7 +566,7 @@ object LlmClient {
             )
         } else bitmap
         val bos = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 80, bos)
+        scaled.compress(Bitmap.CompressFormat.JPEG, 78, bos)
         if (scaled !== bitmap) scaled.recycle()
         return Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
     }

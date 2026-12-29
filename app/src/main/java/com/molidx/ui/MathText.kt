@@ -44,7 +44,7 @@ fun MathRichText(
         parts.forEach { part ->
             when (part) {
                 is MathPart.Plain -> {
-                    val t = part.text.trim('\n')
+                    val t = part.text.trim('\n').replace("```", "").replace("**", "")
                     if (t.isNotBlank()) {
                         Text(
                             text = t,
@@ -72,23 +72,44 @@ private fun splitMathParts(text: String): List<MathPart> {
     val out = mutableListOf<MathPart>()
     var i = 0
     val plain = StringBuilder()
+    fun flush() {
+        if (plain.isNotEmpty()) {
+            out.add(MathPart.Plain(plain.toString()))
+            plain.setLength(0)
+        }
+    }
     while (i < text.length) {
-        if (text[i] == '$' && i + 1 < text.length && text[i + 1] == '$') {
+        val rest = text.substring(i)
+        // 1) $$...$$
+        if (rest.startsWith("$$")) {
             val end = text.indexOf("$$", i + 2)
             if (end > i + 2) {
-                if (plain.isNotEmpty()) {
-                    out.add(MathPart.Plain(plain.toString()))
-                    plain.setLength(0)
+                flush(); out.add(MathPart.Formula(text.substring(i + 2, end))); i = end + 2; continue
+            }
+        }
+        // 2) \[...\] 或 \(...\)
+        if (rest.startsWith("\\[") || rest.startsWith("\\(")) {
+            val close = if (rest.startsWith("\\[")) "\\]" else "\\)"
+            val openLen = 2
+            val end = text.indexOf(close, i + openLen)
+            if (end > i + openLen) {
+                flush(); out.add(MathPart.Formula(text.substring(i + openLen, end))); i = end + 2; continue
+            }
+        }
+        // 3) 单个 $...$（同一行内，避免把价格/普通美元符号误判）
+        if (text[i] == '$' && (i == 0 || text[i - 1] != '\\')) {
+            val end = text.indexOf('$', i + 1)
+            if (end > i + 1) {
+                val inner = text.substring(i + 1, end)
+                if (!inner.contains('\n') && inner.isNotBlank()) {
+                    flush(); out.add(MathPart.Formula(inner)); i = end + 1; continue
                 }
-                out.add(MathPart.Formula(text.substring(i + 2, end)))
-                i = end + 2
-                continue
             }
         }
         plain.append(text[i])
         i++
     }
-    if (plain.isNotEmpty()) out.add(MathPart.Plain(plain.toString()))
+    flush()
     return out
 }
 

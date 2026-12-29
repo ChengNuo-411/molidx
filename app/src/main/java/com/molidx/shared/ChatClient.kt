@@ -23,11 +23,14 @@ object ChatClient {
         history: List<Msg>,
         apiBase: String = Prompts.API_BASE,
         protocol: ApiProtocol = ApiProtocol.OPENAI,
+        onDelta: ((String) -> Unit)? = null,
+        reasoningEffort: String? = null,
     ): Result = toResult(
         LlmClient.complete(
-            cfg = LlmClient.Cfg(protocol, apiBase, apiKey, model),
+            cfg = LlmClient.Cfg(protocol, apiBase, apiKey, model, reasoningEffort = reasoningEffort),
             systemPrompt = systemPrompt,
             history = history.map { LlmClient.Msg(it.role, it.content) },
+            onDelta = onDelta,
         ),
     )
 
@@ -38,12 +41,15 @@ object ChatClient {
         ocrText: String? = null,
         apiBase: String = Prompts.API_BASE,
         protocol: ApiProtocol = ApiProtocol.OPENAI,
+        onDelta: ((String) -> Unit)? = null,
+        reasoningEffort: String? = null,
     ): Result = toResult(
         LlmClient.complete(
-            cfg = LlmClient.Cfg(protocol, apiBase, apiKey, model),
+            cfg = LlmClient.Cfg(protocol, apiBase, apiKey, model, reasoningEffort = reasoningEffort),
             systemPrompt = Prompts.SOLVE_SYSTEM_PROMPT,
             history = listOf(LlmClient.Msg("user", buildSolvePrompt(ocrText))),
             image = bitmap,
+            onDelta = onDelta,
         ),
     )
 

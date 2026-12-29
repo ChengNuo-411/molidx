@@ -38,6 +38,8 @@ data class Settings(
     val jasmineAlpha: Float = 1f,
     /** 弹出面板（对话 / 结果 / 候选词 / 人格选择）整体不透明度，0.25~1.0 */
     val panelAlpha: Float = 1f,
+    /** 模型思考强度：auto / off / low / high / max */
+    val thinkingMode: String = Prompts.THINKING_AUTO,
 )
 
 /** 单个服务商独立保存的模型配置（API Key 单独存于加密存储，不进 JSON） */
@@ -238,6 +240,7 @@ class SettingsStore(context: Context) {
                 visionModel = ProviderPresets.normalizeModel(next0.providerId, next0.visionModel),
                 jasmineAlpha = next0.jasmineAlpha.coerceIn(0.25f, 1f),
                 panelAlpha = next0.panelAlpha.coerceIn(0.25f, 1f),
+                thinkingMode = Prompts.normalizeThinking(next0.thinkingMode),
             )
         } else next0
         if (next.providerId != prev.providerId) {
@@ -270,6 +273,7 @@ class SettingsStore(context: Context) {
             .putString("cropMode", next.cropMode)
             .putFloat("jasmineAlpha", next.jasmineAlpha.coerceIn(0.25f, 1f))
             .putFloat("panelAlpha", next.panelAlpha.coerceIn(0.25f, 1f))
+            .putString("thinkingMode", Prompts.normalizeThinking(next.thinkingMode))
             .putString("fetchedModels", next.fetchedModels.joinToString("\n"))
             .apply()
     }
@@ -326,6 +330,7 @@ class SettingsStore(context: Context) {
             cropMode = cropMode,
             jasmineAlpha = encPrefs.getFloat("jasmineAlpha", 1f).coerceIn(0.25f, 1f),
             panelAlpha = encPrefs.getFloat("panelAlpha", 1f).coerceIn(0.25f, 1f),
+            thinkingMode = Prompts.normalizeThinking(encPrefs.getString("thinkingMode", Prompts.THINKING_AUTO)),
         )
     }
 }

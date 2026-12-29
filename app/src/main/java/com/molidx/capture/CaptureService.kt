@@ -140,6 +140,7 @@ class CaptureService : Service() {
             // 透明授权 Activity 直弹系统授权框，不把主界面带到前台
             CapturePermissionActivity.launch(this)
             finishCrop()
+            bus.emit(AppBus.Event.CaptureCancelled)
             stopSelf()
             return
         }
@@ -148,15 +149,17 @@ class CaptureService : Service() {
             this,
             mode = mode,
             onRegionSelected = { rect -> scope.launch { processRegion(rect) } },
-            onCancel = { finishCrop() },
+            onCancel = {
+                finishCrop()
+                bus.emit(AppBus.Event.CaptureCancelled)
+            },
         )
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_FULLSCREEN or
+            WindowManager.LayoutParams.FLAG_FULLSCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
@@ -180,6 +183,7 @@ class CaptureService : Service() {
             val bitmap = withContext(Dispatchers.IO) { captureRegionBitmap(rect) }
             if (bitmap == null) {
                 bus.emit(AppBus.Event.Toast("截屏失败，请重试"))
+                bus.emit(AppBus.Event.CaptureCancelled)
                 return
             }
             // OCR 不再阻塞截图关键路径：浮窗先弹出，查词/解题需要文字时再按需识别
@@ -188,6 +192,7 @@ class CaptureService : Service() {
             bus.emit(AppBus.Event.RegionCaptured(bitmap, null))
         } catch (e: Exception) {
             bus.emit(AppBus.Event.Toast("截屏处理失败：${e.message ?: "请重试"}"))
+            bus.emit(AppBus.Event.CaptureCancelled)
         } finally {
             if (!captureManager.hasAuthorization()) {
                 CaptureAuthorization.ready = false
@@ -244,8 +249,10 @@ class CaptureService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        val hadCropOverlay = cropOverlay != null
         scope.cancel()
         finishCrop()
+        if (hadCropOverlay) bus.emit(AppBus.Event.CaptureCancelled)
         captureManager.release()
         CaptureAuthorization.ready = false
         fgType = -1

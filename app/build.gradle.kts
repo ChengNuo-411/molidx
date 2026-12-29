@@ -12,8 +12,8 @@ android {
         applicationId = "com.molidx"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "1.6.5"
+        versionCode = 26
+        versionName = "1.7.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("zh-rCN", "en")
         // 瘦身：真机几乎全是 arm64，仅保留 arm64-v8a + armeabi-v7a，剔除 x86/x86_64 的 ~21MB OCR so

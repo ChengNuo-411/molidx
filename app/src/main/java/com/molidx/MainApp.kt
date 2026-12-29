@@ -44,6 +44,8 @@ class AppBus {
         object OpenPetChat : Event()
         data class PetSend(val text: String, val mode: String = "pet", val sessionId: String? = null) : Event()
         data class PetReply(val text: String, val ok: Boolean, val mode: String = "pet") : Event()
+        /** 桌宠对话流式增量（已生成全文，用于即时显示，不必等思考结束） */
+        data class PetDelta(val text: String, val mode: String = "pet") : Event()
         /** 框选完成：携带裁剪区域位图，交给浮窗弹水滴 */
         data class RegionCaptured(val bitmap: Bitmap, val ocrText: String?) : Event()
         /** 用户点选水滴：WORD=查词，SOLVE=解题（视觉模型） */
@@ -51,6 +53,10 @@ class AppBus {
         /** 查词候选：只在框选 OCR 文本内提取，由用户点选后再解释 */
         data class WordCandidates(val terms: List<String>, val fullText: String) : Event()
         data class SolveResult(val text: String, val ok: Boolean) : Event()
+        /** 解题流式进度（已生成全文），界面实时刷新“正在作答”面板 */
+        data class SolveProgress(val text: String) : Event()
+        /** 截屏框选被取消/失败/服务销毁：浮窗需要退出 CAPTURE 状态，恢复手势 */
+        object CaptureCancelled : Event()
         object DismissOverlayPanel : Event()
     }
 

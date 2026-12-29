@@ -23,9 +23,10 @@ object DeepSeekClient {
         model: String = Prompts.DEFAULT_MODEL,
         apiBase: String = Prompts.API_BASE,
         protocol: ApiProtocol = ApiProtocol.OPENAI,
+        reasoningEffort: String? = null,
     ): Result {
         val r = LlmClient.complete(
-            cfg = LlmClient.Cfg(protocol, apiBase, apiKey, model),
+            cfg = LlmClient.Cfg(protocol, apiBase, apiKey, model, reasoningEffort = reasoningEffort),
             systemPrompt = Prompts.SYSTEM_PROMPT,
             history = listOf(LlmClient.Msg("user", Prompts.buildUserMessage(term, context, sense))),
         )

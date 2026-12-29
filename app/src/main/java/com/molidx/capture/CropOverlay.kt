@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.RectF
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import com.molidx.overlay.Haptics
@@ -84,6 +85,17 @@ class CropOverlay(
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true
     }
+    private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 14f * d
+        textAlign = Paint.Align.LEFT
+        isFakeBoldText = true
+    }
+    private val subBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(175, 255, 255, 255)
+        textSize = 11f * d
+        textAlign = Paint.Align.LEFT
+    }
     private val pointPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(235, 47, 143, 106)
         style = Paint.Style.FILL
@@ -107,6 +119,25 @@ class CropOverlay(
     }
 
     private val rect = RectF()
+    init {
+        // 让返回键也能取消框选（CaptureService 窗口已去掉 FLAG_NOT_FOCUSABLE）
+        isFocusable = true
+        isFocusableInTouchMode = true
+    }
+
+    /** 返回键 = 取消框选，任何动画/选区状态下都生效 */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+            if (!confirmed) {
+                removeCallbacks(smoothRunnable)
+                confirmed = true
+                onCancel()
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     /** 绘制用矩形：跟随目标矩形做平滑插值，避免选区跳动 */
     private val visualRect = RectF()
     private val drawOrigin = PointF()
@@ -622,16 +653,25 @@ class CropOverlay(
             canvas.drawRect(0f, 0f, w, h, maskPaint)
         }
 
-        // 顶部提示条 + 取消按钮
-        val barH = 48f * d
+        // 顶部提示条：标题在左，确认 / 取消集成在右上角（取消全程可点，动画中也不拦截）
+        val barH = 52f * d
         canvas.drawRoundRect(RectF(12f * d, 12f * d, w - 12f * d, 12f * d + barH), 16f * d, 16f * d, barPaint)
-        cancelBarRect.set(18f * d, 18f * d, 88f * d, 54f * d)
-        canvas.drawRoundRect(cancelBarRect, 18f * d, 18f * d, cancelBtnPaint)
+        cancelBarRect.set(w - 86f * d, 18f * d, w - 20f * d, 56f * d)
+        canvas.drawRoundRect(cancelBarRect, 19f * d, 19f * d, cancelBtnPaint)
         canvas.drawText("取消", cancelBarRect.centerX(), cancelBarRect.centerY() + 4.5f * d, labelPaint)
-        canvas.drawText(mode.label, w / 2f, 40f * d, labelPaint)
+        if (hasSelection) {
+            confirmOkRect.set(w - 156f * d, 18f * d, w - 94f * d, 56f * d)
+            confirmCancelRect.setEmpty()
+            canvas.drawRoundRect(confirmOkRect, 19f * d, 19f * d, confirmBtnPaint)
+            canvas.drawText("确定", confirmOkRect.centerX(), confirmOkRect.centerY() + 4.5f * d, labelPaint)
+        } else {
+            confirmOkRect.setEmpty()
+            confirmCancelRect.setEmpty()
+        }
+        canvas.drawText(mode.label, 28f * d, 36f * d, titlePaint)
         canvas.drawText(
-            if (hasSelection) "拖动移动 · 拖边角缩放 · 自动贴合文字 · 确定/双击" else mode.hint,
-            w / 2f, 40f * d + 18f * d, subHintPaint,
+            if (hasSelection) "拖动移动 · 边角缩放" else "截取要查词或解题的区域",
+            28f * d, 54f * d, subBarPaint,
         )
 
         if (hasSelection && !hr.isEmpty) {
@@ -659,22 +699,7 @@ class CropOverlay(
             canvas.drawRoundRect(sizeRect, pillH / 2f, pillH / 2f, pillPaint)
             canvas.drawText(label, sizeRect.centerX(), sizeRect.centerY() + 4.2f * d, labelPaint)
 
-            run {
-                val btnW = 108f * d
-                val btnH = 44f * d
-                val gap = 16f * d
-                val total = btnW * 2 + gap
-                val left = (w - total) / 2f
-                var top = hr.bottom + 18f * d
-                if (top + btnH > h - 60f * d) top = hr.top - btnH - 18f * d
-                if (top < 72f * d) top = h - btnH - 90f * d
-                confirmCancelRect.set(left, top, left + btnW, top + btnH)
-                confirmOkRect.set(left + btnW + gap, top, left + total, top + btnH)
-                canvas.drawRoundRect(confirmCancelRect, btnH / 2f, btnH / 2f, cancelBtnPaint)
-                canvas.drawRoundRect(confirmOkRect, btnH / 2f, btnH / 2f, confirmBtnPaint)
-                canvas.drawText("取消", confirmCancelRect.centerX(), confirmCancelRect.centerY() + 4.5f * d, labelPaint)
-                canvas.drawText("确定", confirmOkRect.centerX(), confirmOkRect.centerY() + 4.5f * d, labelPaint)
-            }
+            // 确认 / 取消已集成到右上角，避免遮挡选区
         } else {
             // 空态引导 + 已取点标记
             if (points.isNotEmpty()) {

@@ -41,6 +41,7 @@ import com.molidx.data.SettingsStore
 import com.molidx.shared.ApiProtocol
 import com.molidx.shared.Card
 import com.molidx.shared.LlmClient
+import com.molidx.shared.Prompts
 import com.molidx.shared.ProviderPresets
 import kotlinx.coroutines.launch
 
@@ -320,6 +321,19 @@ fun SettingsScreen(
         }
         Text("模型芯片优先显示服务商「获取模型列表」返回的真实模型；未获取时显示预设。DeepSeek 官方可用模型为 deepseek-flash（多模态）与 deepseek-v4-pro；旧版失效模型名会自动迁移到 deepseek-flash。截图解题需选择支持图片输入的多模态模型。",
             fontSize = 11.sp, color = Color(0xFF8A9A93))
+        SectionTitle("思考强度")
+        ChipRow(
+            labels = Prompts.THINKING_LEVELS.map { Prompts.thinkingLabel(it) },
+            selected = Prompts.thinkingLabel(settings.thinkingMode),
+            onPick = { label ->
+                val id = Prompts.THINKING_LEVELS.firstOrNull { Prompts.thinkingLabel(it) == label }
+                if (id != null) settingsStore.update { it.copy(thinkingMode = id) }
+            },
+        )
+        Text(
+            "${Prompts.thinkingHint(settings.thinkingMode)} 自动档：解题用高档，查词和日常聊天用低档；关闭档最快但复杂题准确率会下降，高档最稳但更慢。",
+            fontSize = 11.sp, color = Color(0xFF6B877A),
+        )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
                 val ok = settingsStore.saveCurrentProfile()
