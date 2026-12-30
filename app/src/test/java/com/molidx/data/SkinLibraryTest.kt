@@ -6,6 +6,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SkinLibraryTest {
+    @Test fun oldClassicUsesNewLabelWithoutRenamingImportsOrChangingSelection() {
+        val classic = SkinEntry("builtin:classic", "经典 · 小茉莉", SkinEntry.TYPE_BUILTIN, "")
+        val custom = classic.copy(id = "skin:user", type = SkinEntry.TYPE_LIVE2D, renderModel = "pet-test.zip")
+        val library = SkinLibrary(currentSkinId = custom.id, skins = listOf(classic, custom))
+        val saved = SkinLibraryCodec.decode(SkinLibraryCodec.encode(library))
+        for (core in listOf(true, false)) {
+            assertEquals("经典·小茉莉--初代皮肤", saved.entry(classic.id)!!.displayName(core))
+            assertEquals(custom.name, saved.entry(saved.currentSkinId)!!.displayName(core))
+        }
+        assertEquals(library, saved)
+    }
+
     @Test fun codecRoundTripsStableIdAndMetadata() {
         val source = SkinLibrary(
             currentSkinId = "skin:abc",

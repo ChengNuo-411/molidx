@@ -36,10 +36,10 @@ import androidx.compose.ui.unit.sp
 private class OverlayToolbarState {
     var visible by mutableStateOf(false)
     var rect by mutableStateOf(Rect.Zero)
-    var onCopy: (() -> Unit)? = null
-    var onPaste: (() -> Unit)? = null
-    var onCut: (() -> Unit)? = null
-    var onSelectAll: (() -> Unit)? = null
+    var onCopy by mutableStateOf<(() -> Unit)?>(null)
+    var onPaste by mutableStateOf<(() -> Unit)?>(null)
+    var onCut by mutableStateOf<(() -> Unit)?>(null)
+    var onSelectAll by mutableStateOf<(() -> Unit)?>(null)
 
     fun hide() {
         visible = false
@@ -97,7 +97,8 @@ fun OverlaySelectionToolbar(content: @Composable () -> Unit) {
                         ToolbarAction("复制") { state.onCopy?.invoke(); state.hide() }
                     }
                     if (state.onSelectAll != null) {
-                        ToolbarAction("全选") { state.onSelectAll?.invoke(); state.hide() }
+                        // 全选会更新选区和复制回调，不能再清掉新菜单。
+                        ToolbarAction("全选") { state.onSelectAll?.invoke() }
                     }
                     if (state.onCut != null) {
                         ToolbarAction("剪切") { state.onCut?.invoke(); state.hide() }

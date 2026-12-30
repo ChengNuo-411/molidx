@@ -25,7 +25,8 @@ object WordRanker {
             "^\\d{1,3}\\s*\\d*\\s*(?:回复|赞|评论|分享|举报)$|" +
             "^(?:共)?\\d+\\s*条回复$|^\\d+人(?:参与|评论|点赞)$",
     )
-    private val NICKNAME_BADGE = Regex("^(?:群主|管理员|楼主|作者|UP主?|粉丝|LV\\s*\\d+)(?:\\s*.*)?$")
+    // 昵称标识要有边界，避免把 UPnP、粉丝经济等正文当成整行昵称。
+    private val NICKNAME_BADGE = Regex("^(?:(?:群主|管理员|楼主|作者|UP主?|粉丝)(?:[\\s:：·•]+.*)?|LV\\s*\\d+.*)$")
     private val UI_ONLY_WORDS = setOf(
         "回复", "分享", "举报", "收藏", "点赞", "赞", "评论", "发送", "取消", "确定", "搜索",
         "关注", "已关注", "粉丝", "获赞", "删除", "编辑", "更多", "收起", "展开",
@@ -286,10 +287,10 @@ object WordRanker {
         }
         val out = picked.map { it.term }.distinct()
         if (out.isNotEmpty()) return out
-        // 最后兜底：返回最长的合格片段
-        return t.split(Regex("[\\s,.;:!?，。；：！？、（）()\\[\\]【】]+"))
+        // 单字种子或被过滤行的种子可能一个都没入选。只按原文标点切出完整片段，不再滑窗造词。
+        return t.split(Regex("[\\s\\p{P}]+"))
             .map { it.trim() }
-            .filter { isTermLike(it) }
+            .filter { isTermLike(it) && !isUiNoiseLine(it) }
             .distinct()
             .take(limit)
     }

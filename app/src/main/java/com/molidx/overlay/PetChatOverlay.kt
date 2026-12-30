@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.molidx.data.ChatMessage
 import com.molidx.data.ChatSession
+import com.molidx.data.ThemeDefaults
 import com.molidx.shared.Prompts
 import com.molidx.ui.MathRichText
 import com.molidx.ui.OverlayTypography
@@ -80,6 +81,7 @@ fun PetChatPanel(
     sessions: List<ChatSession> = emptyList(),
     activeSessionId: String? = null,
     onSend: (String) -> Unit,
+    onCopyMessage: (String) -> Unit,
     onClose: () -> Unit,
     onSwitchPersona: () -> Unit,
     onPickThinking: (String) -> Unit = {},
@@ -90,7 +92,7 @@ fun PetChatPanel(
     onMoveBy: (Int, Int) -> Unit = { _, _ -> },
     onResizeBy: (Int, Int) -> Unit = { _, _ -> },
     overlayBackground: String = "",
-    overlayColor: Int = 0x2F8F6A,
+    overlayColor: Int = ThemeDefaults.JASMINE_GREEN,
     overlayFontScale: Float = 1f,
     overlayFontFamily: String = "default",
     overlayFontWeight: Int = 400,
@@ -270,17 +272,19 @@ fun PetChatPanel(
                 items(messages, key = { it.id }) { m ->
                     val isUser = m.role == "user"
                     AnimatedVisibility(visible = true, enter = fadeIn() + slideInVertically { it / 3 }) {
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+                            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
                         ) {
                             if (isUser && isEmojiSticker(m.content)) {
                                 // 纯表情消息按大号表情包呈现
-                                Text(
-                                    m.content.trim(),
-                                    fontSize = 32.sp,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
+                                SelectionContainer {
+                                    Text(
+                                        m.content.trim(),
+                                        fontSize = 32.sp,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
                             } else if (isUser) {
                                 GlassBubble(
                                     text = m.content,
@@ -297,6 +301,15 @@ fun PetChatPanel(
                                     background = assistantBubble,
                                     edge = edge,
                                     isUser = false,
+                                )
+                            }
+                            // 独立于选区，避免把操作文字选进去；流式占位气泡不提供整条复制。
+                            m.content.copyableText()?.let { original ->
+                                Text(
+                                    "复制整条", color = sub, fontSize = 11.sp,
+                                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                                        .clickable { onCopyMessage(original) }
+                                        .padding(horizontal = 9.dp, vertical = 5.dp),
                                 )
                             }
                         }

@@ -1,104 +1,156 @@
 package com.molidx.a11y
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
 import android.graphics.Rect
 import android.graphics.RectF
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.molidx.AppBus
 import com.molidx.MainApp
+import com.molidx.overlay.JasmineState
 import com.molidx.shared.isTermLike
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.coroutines.resume
 
-/**
- * 无障碍服务：跨 App 读取选区文本（技术方案 §3 无障碍取词）。
- * - 监听选区变化事件 + 单击茉莉花时主动扫描当前窗口里的选区（兼容不发送选区事件的 App）。
- * - 默认「选中后点茉莉花才解释」(2C)，可开启 autoPopupOnSelection 自动弹卡。
- * - 选区内容仅在本机处理，只有查询的术语发给 DeepSeek。
- */
+/** 索引以 UTF-16 为单位。节点与事件的文本可能不同，不把一方的索引套到另一份文本上。 */
+internal fun selectedTerm(
+    nodeText: String?, nodeStart: Int, nodeEnd: Int,
+    eventText: String? = null, fromIndex: Int = -1, toIndex: Int = -1,
+): String? {
+    if (fromIndex >= 0 && fromIndex == toIndex) return null
+    fun slice(text: String?, a: Int, b: Int): String? {
+        if (text == null || a == b || a !in 0..text.length || b !in 0..text.length) return null
+        val start = minOf(a, b)
+        val end = maxOf(a, b)
+        // 不截断 emoji 或扩展汉字的代理对。
+        if (text[start].isLowSurrogate() || text[end - 1].isHighSurrogate()) return null
+        return text.substring(start, end).trim()
+    }
+
+    val selected = slice(nodeText, nodeStart, nodeEnd)
+        ?: slice(eventText?.takeIf { it.isNotBlank() } ?: nodeText, fromIndex, toIndex)
+    return selected?.takeIf { isTermLike(it) }
+}
+
+internal fun allowsSelection(packageName: String?, ownPackage: String, password: Boolean, editable: Boolean) =
+    !packageName.isNullOrBlank() && packageName != ownPackage && !password && !editable
+
+internal fun allowsAutoLookup(overlayRunning: Boolean, state: JasmineState) =
+    overlayRunning && (state == JasmineState.DEFAULT || state == JasmineState.PET_CHAT)
+
+/** 只保留最后一次拖选；取消、服务销毁与正常结束都要释放用于复查的节点。 */
+internal class SelectionDebouncer(
+    private val scope: CoroutineScope,
+    private val canSend: () -> Boolean,
+    private val send: (String) -> Unit,
+) {
+    private var pending: Job? = null
+
+    fun cancel() {
+        pending?.cancel()
+        pending = null
+    }
+
+    fun submit(term: String, stillSelected: () -> Boolean, release: () -> Unit) {
+        cancel()
+        pending = scope.launch {
+            delay(500)
+            if (canSend() && stillSelected()) send(term)
+        }.also { job -> job.invokeOnCompletion { release() } }
+    }
+}
+
+/** 仅监听系统报告的选区变化；自动解释默认关闭，启用后只发送选中的词。 */
 class MolidxAccessibilityService : AccessibilityService() {
+    private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private var lastTerm: String? = null
     private var lastTime = 0L
+    private val autoLookup = SelectionDebouncer(scope, ::canAutoLookup) { term ->
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (term != lastTerm || now - lastTime >= 800) {
+            lastTerm = term
+            lastTime = now
+            MainApp.container(this).bus.emit(AppBus.Event.ExplainRequest(term, term))
+        }
+    }
 
-    private data class Captured(val term: String, val context: String?)
+    private fun canAutoLookup(): Boolean {
+        if (instance !== this) return false
+        val container = MainApp.container(this)
+        val settings = container.settings.current()
+        val bus = container.bus
+        return settings.selectionEnabled && settings.autoPopupOnSelection &&
+            allowsAutoLookup(bus.overlayRunning.value, bus.jasmineState.value)
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
     }
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        autoLookup.cancel()
+        if (instance === this) instance = null
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        scope.cancel()
         if (instance === this) instance = null
         super.onDestroy()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) return
-        val container = MainApp.container(this)
-        val settings = container.settings.current()
-        if (!settings.selectionEnabled) return
-        if (event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) return
+        if (event?.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) return
+        // 收到光标移动、取消选区或受保护控件的事件时，之前的选区也已过期。
+        autoLookup.cancel()
+        if (!canAutoLookup()) return
+        val appName = event.packageName?.toString() ?: return
+        val windowId = event.windowId
+        if (windowId < 0) return
+        if (!allowsSelection(appName, packageName, event.isPassword, event.className?.endsWith("EditText") == true)) return
 
-        val selection = selectionFromEvent(event) ?: return
-        handleSelection(selection, event.packageName?.toString(), settings.autoPopupOnSelection)
-    }
-
-    private fun handleSelection(sel: Captured, appName: String?, autoPopup: Boolean) {
-        val now = System.currentTimeMillis()
-        if (sel.term == lastTerm && now - lastTime < 800) return
-        lastTerm = sel.term
-        lastTime = now
-        val bus = MainApp.container(this).bus
-        bus.lastSelection = sel.term to sel.context
-        bus.lastSelectionTime = now
-        // 查词只在选区内进行：上下文也只用选区本身，不把整段聊天/正文带入
-        bus.emit(com.molidx.AppBus.Event.SelectionCaptured(sel.term, sel.term, appName))
-        if (autoPopup) {
-            bus.emit(com.molidx.AppBus.Event.ExplainRequest(sel.term, sel.term))
+        // 没有 source 就无法排除输入框，不能仅凭 event.text 自动提交。
+        val node = runCatching { event.source }.getOrNull() ?: return
+        val term = runCatching {
+            if (!node.isEligible(appName, windowId)) null else selectedTerm(
+                node.text?.toString(), node.textSelectionStart, node.textSelectionEnd,
+                event.text?.singleOrNull()?.toString(), event.fromIndex, event.toIndex,
+            )
+        }.getOrNull()
+        if (term == null) {
+            node.recycle()
+            return
         }
+        autoLookup.submit(term, stillSelected = {
+            runCatching {
+                isActiveWindow(appName, windowId) && node.refresh() && node.isEligible(appName, windowId) &&
+                    selectedTerm(node.text?.toString(), node.textSelectionStart, node.textSelectionEnd) == term
+            }.getOrDefault(false)
+        }, release = { node.recycle() })
     }
 
-    /** 事件里直接带选区：优先 source 节点，其次事件 text/fromIndex/toIndex */
-    private fun selectionFromEvent(event: AccessibilityEvent): Captured? {
-        val node = event.source
-        try {
-            val nodeText = node?.text?.toString()
-            val eventText = event.text?.joinToString("")?.takeIf { it.isNotBlank() }
-            val full = nodeText?.takeIf { it.isNotBlank() } ?: eventText ?: return null
-            val ns = runCatching { node?.textSelectionStart ?: -1 }.getOrDefault(-1)
-            val ne = runCatching { node?.textSelectionEnd ?: -1 }.getOrDefault(-1)
-            val start: Int
-            val end: Int
-            when {
-                ns in 0 until full.length && ne > ns && ne <= full.length -> {
-                    start = ns
-                    end = ne
-                }
-                event.fromIndex in 0 until full.length &&
-                    event.toIndex > event.fromIndex && event.toIndex <= full.length -> {
-                    start = event.fromIndex
-                    end = event.toIndex
-                }
-                else -> {
-                    // 部分 App 直接把选中的文本放进 event.text
-                    if (nodeText.isNullOrBlank() && eventText != null && isTermLike(eventText)) {
-                        return Captured(eventText.trim(), eventText.trim())
-                    }
-                    return null
-                }
-            }
-            val selected = full.substring(start, end).trim()
-            if (!isTermLike(selected)) return null
-            return Captured(selected, extractContext(full, start, end))
+    private fun AccessibilityNodeInfo.isEligible(appName: String, id: Int): Boolean =
+        windowId == id && packageName?.toString() == appName && isVisibleToUser &&
+            allowsSelection(appName, this@MolidxAccessibilityService.packageName, isPassword, isEditable)
+
+    private fun isActiveWindow(appName: String, id: Int): Boolean {
+        val root = rootInActiveWindow ?: return false
+        return try {
+            root.windowId == id && root.packageName?.toString() == appName
         } finally {
-            node?.recycle()
+            root.recycle()
         }
     }
 
-    /**
-     * 单击茉莉花时主动向无障碍服务要一次当前选区。
-     * 有些 App（如微信聊天文本）是自绘选区，未必发送 TYPE_VIEW_TEXT_SELECTION_CHANGED，
-     * 但选区仍可能挂在当前窗口的某个节点上，这里遍历窗口树兜底。
-     */
+    /** 按需读取当前选区；自动解释不会主动遍历窗口，也不调用复制工具条。 */
     fun readCurrentSelection(): Pair<String, String?>? {
         val roots = ArrayList<AccessibilityNodeInfo>()
         runCatching { rootInActiveWindow }.getOrNull()?.let { roots.add(it) }
@@ -173,16 +225,11 @@ class MolidxAccessibilityService : AccessibilityService() {
             visited++
             // 跳过本应用自己的浮窗/卡片
             if (node.packageName?.toString() == packageName) continue
-            val text = node.text?.toString()
+            val text = if (node.isPassword || node.isEditable) null else node.text?.toString()
             if (!text.isNullOrBlank()) {
                 val s = runCatching { node.textSelectionStart }.getOrDefault(-1)
                 val e = runCatching { node.textSelectionEnd }.getOrDefault(-1)
-                if (s in 0 until text.length && e > s && e <= text.length) {
-                    val selected = text.substring(s, e).trim()
-                    if (isTermLike(selected)) {
-                        return selected to extractContext(text, s, e)
-                    }
-                }
+                selectedTerm(text, s, e)?.let { return it to it }
             }
             if (depth < 30) {
                 for (i in 0 until node.childCount) {
@@ -193,14 +240,9 @@ class MolidxAccessibilityService : AccessibilityService() {
         return null
     }
 
-    /** 取选区前后各约 60 字作为上下文（对应 CONTEXT_MAX_LEN=120） */
-    private fun extractContext(text: String, start: Int, end: Int): String {
-        val from = (start - 60).coerceAtLeast(0)
-        val to = (end + 60).coerceAtMost(text.length)
-        return text.substring(from, to).replace('\n', ' ').trim()
+    override fun onInterrupt() {
+        autoLookup.cancel()
     }
-
-    override fun onInterrupt() {}
 
     /**
      * Android 11+ 无障碍截图：不需要 MediaProjection 授权，不会每次弹出录屏/投屏确认，

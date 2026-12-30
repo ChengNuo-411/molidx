@@ -18,6 +18,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.animation.OvershootInterpolator
 import com.molidx.R
+import com.molidx.data.ThemeDefaults
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -137,7 +138,7 @@ class JasmineView(context: Context) : View(context) {
             field = value
             invalidate()
         }
-    var themeColor: Int = 0x2F8F6A
+    var themeColor: Int = ThemeDefaults.JASMINE_GREEN
         set(value) {
             field = value
             outlinePaint.color = blend(0x8FD2B7, value, 0.55f)

@@ -30,6 +30,14 @@ data class SkinEntry(
 ) {
     val isBuiltin: Boolean get() = type == TYPE_BUILTIN
     val requiresCore: Boolean get() = type == TYPE_LIVE2D
+
+    // 内置名随版本更新，不能用旧库存中缓存的名称判断皮肤身份。
+    fun displayName(coreAvailable: Boolean): String = when (id) {
+        SkinLibrary.BUILTIN_CLASSIC -> SkinLibrary.CLASSIC_NAME
+        SkinLibrary.BUILTIN_DEW -> if (coreAvailable) "Live2D · 露铃" else "网格 · 露铃"
+        else -> name
+    }
+
     companion object { const val TYPE_BUILTIN = "builtin"; const val TYPE_LIVE2D = "live2d" }
 }
 
@@ -43,6 +51,7 @@ data class SkinLibrary(
     fun entry(id: String): SkinEntry? = skins.firstOrNull { it.id == id }
     companion object {
         const val BUILTIN_CLASSIC = "builtin:classic"
+        const val CLASSIC_NAME = "经典·小茉莉--初代皮肤"
         const val BUILTIN_LAYERED = "builtin:dew-layered"
         const val BUILTIN_DEW = "builtin:dew-model"
         const val DEFAULT_QUOTA_BYTES = 512L * 1024 * 1024
@@ -172,10 +181,7 @@ class SkinLibraryStore(
     }
 
     fun usedBytes(): Long = _library.value.skins.filter { !it.isBuiltin }.sumOf { it.sizeBytes }
-    fun displayName(entry: SkinEntry): String = when (entry.id) {
-        SkinLibrary.BUILTIN_DEW -> if (coreAvailable) "Live2D · 露铃" else "网格 · 露铃"
-        else -> entry.name
-    }
+    fun displayName(entry: SkinEntry): String = entry.displayName(coreAvailable)
 
     private fun loadAndMigrate(): SkinLibrary = synchronized(lock) {
         val raw = if (libraryFile.isFile) runCatching { libraryFile.readText() }.getOrNull() else null
@@ -200,7 +206,7 @@ class SkinLibraryStore(
 
     private fun ensureBuiltins(skins: MutableList<SkinEntry>) {
         listOf(
-            SkinEntry(SkinLibrary.BUILTIN_CLASSIC, "经典 · 小茉莉", SkinEntry.TYPE_BUILTIN, ""),
+            SkinEntry(SkinLibrary.BUILTIN_CLASSIC, SkinLibrary.CLASSIC_NAME, SkinEntry.TYPE_BUILTIN, ""),
             SkinEntry(SkinLibrary.BUILTIN_LAYERED, "动态 · 露铃", SkinEntry.TYPE_BUILTIN, ""),
             SkinEntry(SkinLibrary.BUILTIN_DEW, "Live2D · 露铃", SkinEntry.TYPE_BUILTIN, "dew"),
         ).forEach { builtin -> if (skins.none { it.id == builtin.id }) skins.add(0, builtin) }
