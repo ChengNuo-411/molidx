@@ -1,86 +1,201 @@
+<div align="center">
+
 # molidx · 茉莉花
 
 **划词即懂 · 桌宠陪聊 · 浮窗查词解题**
 
-一个 Android 上的桌面小茉莉：任意 App 里选中文字或框选截图，点一下浮窗就能查词、解题、陪你聊天。所有交互都在浮窗里完成，不打断你正在用的 App。
+一个住在 Android 手机里的桌面小茉莉。<br/>
+任意 App 里选中文字或框选截图，点一下浮窗就能查词、解题、陪你聊天。
 
-![molidx 茉莉花](app/src/main/res/drawable-nodpi/ic_jasmine_mascot.png)
+[![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://developer.android.com)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org)
+[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
+[![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-2F8F6A?style=for-the-badge&logo=gnu&logoColor=white)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/Symphony-Dio/molidx?style=for-the-badge&label=Latest)](https://github.com/Symphony-Dio/molidx/releases/latest)
 
-## 功能
+<p align="center">
+  <img src="docs/mascot.png" width="260" alt="molidx 茉莉花" />
+</p>
 
-- **划词即懂**：在微信、QQ、浏览器、阅读器等 App 中选中文字，点击茉莉花浮窗即可解释；也支持选区工具条「复制」兜底。
-- **框选截图查词/解题**：双击茉莉花或小茉莉进入截图框选，支持拖动选区、边角缩放、自动磁吸文字边框；截图只在本机做中文离线 OCR，再由你点选候选词后才发起请求。
-- **查词**：仅从选区正文中提取候选，优先专业术语、高频/热门词、完整分词；过滤评论区的「时间/地区/回复/昵称/等级牌」等界面噪声。
-- **解题**：先给答案，过程可折叠；数学公式 LaTeX 渲染；支持视觉模型直接看图解题。
-- **桌宠形态**：单击花形进入小茉莉，可拖动、互动、陪聊、发送表情；双击小茉莉直接截屏，长按退出；隐身形态锁定（单击/双击不响应，长按退出）。
-- **多模型服务商**：内置 DeepSeek、OpenAI 兼容、OpenAI Responses、Anthropic、Gemini 兼容等协议；每家服务商独立保存 Base URL / API Key / 模型 / 视觉模型，可获取模型列表或手动填写。
-- **对话历史**：弹出面板右上角可新建对话、查看/切换/删除历史对话。
-- **卡片库与复习**：解释结果可收藏进卡片库，按 SM-2 间隔复习。
-- **外观**：夜间模式、浮窗与弹窗透明度调节（25%~100%）。
+</div>
 
-## 权限说明
+---
+
+## ✨ 她能做什么
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**🔍 划词即懂**
+在微信、QQ、浏览器、阅读器里选中文字，点一下茉莉花——大白话解释、专业定义、生活例子，一次看懂。
+
+**📐 截图查词 / 解题**
+双击截图，支持两点 / 三点框选，选区会自动磁吸到文字与气泡边界；先给答案，解析可折叠，公式用 LaTeX 渲染。
+
+**💬 小茉莉桌宠**
+单击花朵变成小茉莉，陪聊、发表情、拖到任何角落；双击她可以直接截图，长按则安静隐身。
+
+</td>
+<td width="50%" valign="top">
+
+**🧠 多模型可选**
+DeepSeek、OpenAI 兼容、OpenAI Responses、Anthropic、Gemini 兼容……每家独立保存地址、Key、模型与思考强度，切换模型不用重填配置。
+
+**🃏 卡片库与复习**
+喜欢的解释一键收藏，按间隔复习；对话支持多会话、历史切换、删除与新建。
+
+**🎨 好看且可调**
+6 套主题色、中英文界面、字体 / 字号、App 与浮窗背景图、浮窗透明度、大小、颜色全部可调。
+
+</td>
+</tr>
+</table>
+
+---
+
+## 🎬 一分钟上手
+
+1. **下载安装**
+   到 [Releases](https://github.com/Symphony-Dio/molidx/releases/latest) 下载 `molidx-*.apk`，覆盖安装即可保留原数据。
+2. **开启权限**
+   首次启动按首页「启动准备」里的四项依次开启：悬浮窗、无障碍取词、截屏授权（可选，Android 11+ 会自动用无障碍截图）、模型 API Key。
+3. **配置模型**
+   进入「设置 → 模型」，选择服务商与协议，粘贴 API Key，点「获取模型列表」或手动填写模型 ID，然后保存。
+4. **开始使用**
+   回到任意 App，选中文字后点茉莉花；或双击茉莉花 / 小茉莉进入截图框选。
+
+> 小提示：如果手机提示「未知来源应用」，请在系统设置里允许浏览器或文件管理器安装未知应用。
+
+---
+
+## 🕹 手势速查
+
+| 当前形态 | 单击 | 双击 | 长按 | 拖动 |
+| --- | --- | --- | --- | --- |
+| 🌼 茉莉花 | 变成小茉莉并打开对话 | 进入截图框选 | 进入隐身（锁定） | 移动位置，松手吸边 |
+| 👧 小茉莉 | 开 / 关对话窗口 | 直接进入截图框选 | 退出小茉莉并隐身 | 移动位置 |
+| 🌫 隐身轮廓 | 无动作（锁定） | 无动作（锁定） | 恢复成茉莉花 | 移动位置 |
+
+- 截图框选：拖动选区可移动，拖四角 / 四边可缩放；点「确定」或双击选区确认；右上角「取消」随时退出。
+- 浮窗面板：按住任意位置就能拖动，右下角 `◢` 可调整大小。
+- 对话：输入法回车直接发送；模型回复流式显示；右上角可切换 / 新建 / 删除历史会话。
+- 复制：浮窗内长按选中文字，会上方弹出「复制 / 全选」操作条（1.8.1 修复）；不用长按也可以点各面板的「复制」按钮。
+
+---
+
+## 🧩 功能清单
+
+- **查词候选**：只从选区正文提取，优先专业术语、高频 / 热门词，自动过滤时间、地区、回复、昵称、等级牌等界面噪声。
+- **解题**：流式输出、思考过程可调、答案优先、解析折叠；支持视觉模型直接读图。
+- **公式渲染**：内置 LaTeX 渲染器，支持分式、根号、上下标、矩阵、分段函数等。
+- **文本复制**：结果面板右上角「复制」保留原始内容（含公式源码）；候选词面板可复制选区识别全文；浮窗内所有可选文本（对话、结果、候选、人格）长按后都自带「复制」操作条。
+- **磁吸框选**：选区只切到半个词时会自动补全成整词 / 整气泡；手动移动缩放时不打断，结束后恢复吸附。
+- **模型与协议**：OpenAI 兼容、OpenAI Responses、Anthropic、Gemini 兼容；DeepSeek 系列服务商预置常用模型，并自动兼容旧模型名。
+- **思考强度**：自动 / 关闭 / 低 / 高 / 最高，App 设置与浮窗对话里都能切换。
+- **外观**：界面主题色、字体、字号、语言（中文 / English）、背景图；浮窗颜色可跟随界面或独立设置，透明度、大小、字体、背景独立可调。
+- **数据**：卡片库、复习进度、对话历史、人格、API Key 均保存在本机；API Key 使用 `EncryptedSharedPreferences` 加密存储。
+- **底部导航**：解释 / 对话 / 人格 / 卡片库 / 设置五个入口；设置分为界面、浮窗、模型、截图、关于五类。
+
+---
+
+## 🔐 权限与隐私
 
 | 权限 | 用途 |
 | --- | --- |
-| 悬浮窗 (`SYSTEM_ALERT_WINDOW`) | 显示茉莉花及对话/结果浮窗 |
-| 无障碍服务 | 读取任意 App 中你**主动选中**的文字；Android 11+ 优先用无障碍截图，避免反复弹录屏授权 |
-| 前台服务 / 通知 | 保持浮窗与截屏服务运行 |
-| 录屏 (`MediaProjection`) | 系统不支持无障碍截图时的备用截屏方式，每次截屏由系统弹窗授权 |
-| 网络 | 仅把你主动查询的词句/截图发送给你配置的模型服务商 |
+| 悬浮窗 `SYSTEM_ALERT_WINDOW` | 显示茉莉花及对话 / 结果 / 候选词浮窗 |
+| 无障碍服务 | 读取你主动选中的文字；Android 11+ 优先用无障碍截图，避免反复弹出录屏授权 |
+| 前台服务 / 通知 | 保持浮窗与截图服务运行 |
+| 录屏 `MediaProjection` | 系统不支持无障碍截图时的备用截屏方式，每次截屏由系统弹窗授权 |
+| 网络 | 只把你主动查询的词句 / 截图发送到你自己配置的模型服务商 |
 
-## 隐私
-
-- API Key 使用 `EncryptedSharedPreferences` 保存在本机，不上传。
-- 离线中文 OCR 在本地完成；查词候选在本地提取，**不会把整张截图或整段选区文本**发给模型，只发送你点选的词或解题时的选区图片/文本。
-- 应用不含任何自建服务器、统计或广告；数据只存在本机。
+- 截图和中文 OCR **都在本机完成**；查词候选在本地提取，只会发送你点选的词或解题时的选区图片 / 文本。
+- 没有自建服务器、统计 SDK 或广告；所有数据只存在本机。
 - 请自行遵守所选模型服务商的使用条款与当地法律法规。
 
-## 技术栈
+---
 
-- Kotlin 2.0.20 / Android Gradle Plugin 8.7.2 / Gradle 8.9
-- Jetpack Compose (BOM 2024.10.00) + Material 3
-- ML Kit 中文离线 OCR (`text-recognition-chinese:16.0.1`)
-- Coroutines、Gson、Security Crypto
-- minSdk 26 / targetSdk 35
+## 🛠 技术栈
 
-## 本地构建
+- **语言**：Kotlin 2.0.20
+- **UI**：Jetpack Compose（BOM 2024.10.00）+ Material 3
+- **构建**：Android Gradle Plugin 8.7.2 / Gradle 8.9 / JDK 17
+- **最低系统**：Android 8.0（minSdk 26）；targetSdk 35
+- **OCR**：ML Kit 中文离线 OCR（`text-recognition-chinese:16.0.1`）
+- **其它**：Coroutines、Gson、Security Crypto、自定义 LaTeX 排版渲染
 
-环境：JDK 17、Android SDK（platform 35、build-tools 35）、Gradle 8.9。
+---
+
+## 🚀 本地构建
+
+环境要求：JDK 17、Android SDK（platform 35、build-tools 35）、Gradle 8.9。
 
 ```bash
-# 首次需要 local.properties（或设置 ANDROID_HOME 环境变量）
+# 方式一：设置 ANDROID_HOME 环境变量
+export ANDROID_HOME=/path/to/Android/Sdk
+
+# 方式二：写入 local.properties（不会提交到仓库）
 echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 
 ./gradlew assembleDebug        # 调试包
-./gradlew assembleRelease      # 瘦身版（当前默认使用 debug 签名，仅便于侧载）
+./gradlew assembleRelease      # 瘦身发布包（当前默认复用 debug 签名，便于侧载）
 ./gradlew testDebugUnitTest    # 单元测试
 ```
 
-产物：`app/build/outputs/apk/debug/app-debug.apk` 与 `app/build/outputs/apk/release/app-release.apk`。
+产物路径：
 
-> 注意：仓库默认的 `release` 构建复用 debug 签名，方便直接安装体验；正式发布请使用自己的 release keystore，且**不要把 keystore 或 `local.properties` 提交进仓库**（已在 `.gitignore` 中忽略）。
+- `app/build/outputs/apk/debug/app-debug.apk`
+- `app/build/outputs/apk/release/app-release.apk`
 
-## 项目结构
+> 仓库默认的 `release` 构建复用 debug 签名，方便直接安装体验；正式上架请换成自己的 release keystore，并且**不要把 keystore 或 `local.properties` 提交进仓库**（已加入 `.gitignore`）。
 
-```
+发布新版本请按 [RELEASE.md](RELEASE.md) 操作。
+
+---
+
+## 📁 项目结构
+
+```text
 app/src/main/java/com/molidx/
-├── MainActivity.kt / MainApp.kt        # 入口、应用容器、事件总线和后台协调
-├── ExplainCoordinator.kt               # 划词/截图 → OCR → 查词/解题调度
-├── a11y/                               # 无障碍取词与截图
+├── MainActivity.kt / MainApp.kt        # 入口、应用容器、事件总线与后台调度
+├── ExplainCoordinator.kt               # 划词 / 截图 → OCR → 查词 / 解题调度
+├── a11y/                               # 无障碍取词与截屏
 ├── capture/                            # 框选遮罩、OCR、词提取、截屏服务
-├── overlay/                            # 茉莉花悬浮窗、桌宠、手势、对话/结果面板
-├── ui/                                 # 主界面（解释/人格/对话/卡片库/复习/设置）
+├── overlay/                            # 茉莉花 / 小茉莉浮窗、手势、对话与结果面板
+├── ui/                                 # 主界面（解释 / 对话 / 人格 / 卡片库 / 设置）、主题与浮窗选区工具条
 ├── data/                               # 设置、卡片、聊天记录、人格存储
-└── shared/                             # 模型服务商配置、网络客户端、数学公式渲染、SM-2 等
+└── shared/                             # 多协议模型客户端、数学公式渲染、提示词、解析工具
 ```
 
-## 状态
+```text
+docs/
+└── mascot.png                          # README 立绘
+```
 
-- 当前版本：**1.6.5**（versionCode 24）
-- 单元测试：18 项通过（`SharedCoreTest` 11 + `WordRankerTest` 7）
+---
 
-## 许可证
+## 📌 状态
 
-本项目采用 [GNU General Public License v3.0](LICENSE)（GPL-3.0），Copyright 2026 symphony-dio。
+- 当前版本：**1.8.1**（versionCode 28）
+- 单元测试：**21 项通过**（`SharedCoreTest` 14 + `WordRankerTest` 7）
+- 最近更新：
+  - **1.8.1**：修复浮窗内长按选中文字后没有「复制」菜单的问题（浮窗自带选择操作条，覆盖对话 / 结果 / 候选 / 人格面板）
+  - 1.8.0：全 App 主题 / 字体 / 背景统一，设置分五类，底部导航调整为 5 个入口
+  - 1.8.0：浮窗颜色、透明度、大小、字体、背景可独立调节
+  - 1.8.0：复制与长文本选择完善；选区磁吸自动补全整词 / 整气泡
+  - 对话流式输出、思考强度切换、LaTeX 渲染、回车发送
+  - 修复若干截屏、授权、模型配置问题
+
+---
+
+## 📄 许可证
+
+本项目采用 [GNU General Public License v3.0](LICENSE)（GPL-3.0），Copyright © 2026 Symphony-Dio。
 
 你可以自由使用、修改和分发本软件；如果你分发修改后的版本，需要同样以 GPL-3.0 开源，并提供对应源码。
+
+<div align="center">
+
+如果茉莉花帮到了你，欢迎点一个 ⭐ Star～
+
+</div>

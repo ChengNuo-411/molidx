@@ -75,6 +75,7 @@ import com.molidx.shared.SolveResultParser
 import com.molidx.ui.AppLanguage
 import com.molidx.ui.JasmineGreen
 import com.molidx.ui.MathRichText
+import com.molidx.ui.OverlaySelectionToolbar
 import com.molidx.ui.OverlayTypography
 import com.molidx.ui.blendColor
 import com.molidx.ui.panelBackground
@@ -180,13 +181,15 @@ class JasmineOverlayService : Service() {
                 resultDark.value = s.darkMode
                 thinkingMode.value = s.thinkingMode
                 refreshPersonaName()
-                if (resultView != null) resultView?.setContent { resultContentFull() }
-                if (chatView != null) chatView?.setContent { petChatContent() }
+                if (resultView != null) resultView?.setContent { OverlaySelectionToolbar { resultContentFull() } }
+                if (chatView != null) chatView?.setContent { OverlaySelectionToolbar { petChatContent() } }
                 if (wordView != null) wordView?.setContent {
-                    wordCandidateContent(
-                        onMoveBy = { dx, dy -> movePanel(wordView, wordParams, dx, dy) },
-                        onResizeBy = { dx, dy -> resizePanel(wordView, wordParams, dx, dy, sizeDp(220), sizeDp(180)) },
-                    )
+                    OverlaySelectionToolbar {
+                        wordCandidateContent(
+                            onMoveBy = { dx, dy -> movePanel(wordView, wordParams, dx, dy) },
+                            onResizeBy = { dx, dy -> resizePanel(wordView, wordParams, dx, dy, sizeDp(220), sizeDp(180)) },
+                        )
+                    }
                 }
             }
         }
@@ -485,7 +488,7 @@ class JasmineOverlayService : Service() {
         reloadChatMessages()
         refreshPersonaName()
         val view = chatView ?: createOverlayComposeView().also { chatView = it }
-        view.setContent { petChatContent() }
+        view.setContent { OverlaySelectionToolbar { petChatContent() } }
         if (view.parent == null) {
             val params = chatParams ?: overlayParams(petChatWidth(), petChatHeight(), petChatX(), petChatY(), focusable = true).apply {
                 softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
@@ -616,6 +619,7 @@ class JasmineOverlayService : Service() {
             }
         val view = createOverlayComposeView().apply {
             setContent {
+                OverlaySelectionToolbar {
                 val s = settings.current()
                 val accent = ComposeColor(s.effectiveOverlayColor)
                 OverlayTypography(s.overlayFontScale, s.overlayFontFamily, s.overlayFontWeight) {
@@ -651,6 +655,7 @@ class JasmineOverlayService : Service() {
                     }
                 }
                 }
+                }
             }
         }
         personaPickerView = view
@@ -664,7 +669,7 @@ class JasmineOverlayService : Service() {
         settings.update { it.copy(activePersonaId = id) }
         refreshPersonaName()
         hidePersonaPicker()
-        chatView?.setContent { petChatContent() }
+        chatView?.setContent { OverlaySelectionToolbar { petChatContent() } }
     }
 
     @SuppressLint("InflateParams")
@@ -709,7 +714,7 @@ class JasmineOverlayService : Service() {
         resultSolve.value = solve
         resultDark.value = settings.current().darkMode
         val view = resultView ?: createOverlayComposeView().also { resultView = it }
-        view.setContent { resultContentFull() }
+        view.setContent { OverlaySelectionToolbar { resultContentFull() } }
         if (view.parent == null) {
             val params = resultParams ?: overlayParams(resultWidth(), resultHeight(), resultX(), resultY(), focusable = false)
             clampPanelParams(params, sizeDp(230), sizeDp(220))
@@ -882,10 +887,12 @@ class JasmineOverlayService : Service() {
         hideResult()
         val view = wordView ?: createOverlayComposeView().also { wordView = it }
         view.setContent {
-            wordCandidateContent(
-                onMoveBy = { dx, dy -> movePanel(wordView, wordParams, dx, dy) },
-                onResizeBy = { dx, dy -> resizePanel(wordView, wordParams, dx, dy, sizeDp(220), sizeDp(180)) },
-            )
+            OverlaySelectionToolbar {
+                wordCandidateContent(
+                    onMoveBy = { dx, dy -> movePanel(wordView, wordParams, dx, dy) },
+                    onResizeBy = { dx, dy -> resizePanel(wordView, wordParams, dx, dy, sizeDp(220), sizeDp(180)) },
+                )
+            }
         }
         val rows = (wordCandidates.size + 1) / 2
         val heightDp = ((146 + rows * 52) * settings.current().panelSize).roundToInt().coerceIn(210, 520)
