@@ -26,11 +26,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +52,14 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.molidx.capture.CropMode
 import com.molidx.data.SettingsStore
+import com.molidx.data.SkinEntry
+import com.molidx.data.SkinInstallResult
+import com.molidx.data.SkinLibrary
+import com.molidx.data.SkinLibraryStore
+import com.molidx.overlay.CubismBackend
+import com.molidx.overlay.JasmineView
+import com.molidx.overlay.ModelArchive
+import com.molidx.overlay.stageModel
 import com.molidx.shared.ApiProtocol
 import com.molidx.shared.Card
 import com.molidx.shared.LlmClient
@@ -177,12 +187,14 @@ fun ReviewScreen(
 @Composable
 fun SettingsScreen(
     settingsStore: SettingsStore,
+    skinLibraryStore: SkinLibraryStore,
     onApiKeyChange: (String) -> Boolean,
     onOpenSystemSettings: () -> Unit,
 ) {
     var page by remember { mutableStateOf("home") }
     val ctxHolder = LocalContext.current
     val settings by settingsStore.settings.collectAsStateWithLifecycle()
+    val skinLibrary by skinLibraryStore.library.collectAsStateWithLifecycle()
     when (page) {
         "models" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SubHeader(tr("模型选择")) { page = "home" }
@@ -204,11 +216,16 @@ fun SettingsScreen(
             SubHeader(tr("关于")) { page = "home" }
             AboutPage(settingsStore, onOpenSystemSettings)
         }
+        "skins" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SubHeader("桌宠皮肤库") { page = "home" }
+            SkinLibraryPage(skinLibrary, skinLibraryStore)
+        }
         else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             CategoryCard("🎨", tr("界面设置"), tr("颜色、字体、语言、背景、深色模式")) { page = "interface" }
             CategoryCard("✨", tr("浮窗设置"), tr("小茉莉外观、字体、透明度、大小、背景")) { page = "overlay" }
             CategoryCard("🧠", tr("模型选择"), tr("服务商、协议、API Key、模型与思考强度")) { page = "models" }
             CategoryCard("✂", tr("截图方式"), tr("两点 / 三点截图与磁吸选区")) { page = "capture" }
+            CategoryCard("🐾", "桌宠皮肤库", "内置皮肤、自制 Live2D 模型和导入管理") { page = "skins" }
             CategoryCard("ℹ️", tr("关于"), tr("版本、交互说明、权限与诊断")) { page = "about" }
             Text("当前服务商：${ProviderPresets.find(settings.providerId).name} · 模型：${settings.model}",
                 fontSize = 11.sp, color = Color(0xFF8A9A93))
@@ -777,4 +794,86 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: () -> Unit) {
         Text(label, fontSize = 13.sp, color = Color(0xFF1B3A2F), modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = { onChange() })
     }
+}
+
+@Composable
+private fun SkinLibraryPage(library: SkinLibrary, store: SkinLibraryStore) {
+    var deleting by remember { mutableStateOf<SkinEntry?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        library.skins.forEach { entry ->
+            val current = entry.id == library.currentSkinId
+            val unavailable = entry.requiresCore && !CubismBackend.available
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = if (current) JasmineMint else Color.White),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(store.displayName(entry), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = JasmineGreen)
+                        Text(
+                            when {
+                                unavailable -> "已保留；此轻量版需要官方 Cubism Core 才能运行"
+                                entry.isBuiltin -> "内置皮肤"
+                                else -> "自制 Live2D · ${entry.sizeBytes / 1024} KiB"
+                            },
+                            fontSize = 11.sp, color = Color(0xFF6B877A),
+                        )
+                    }
+                    if (current) Text("使用中", fontSize = 11.sp, color = JasmineGreen)
+                    else OutlinedButton(enabled = !unavailable, onClick = { store.select(entry.id) }) { Text("使用") }
+                    if (!entry.isBuiltin) OutlinedButton(onClick = { deleting = entry }) { Text("删除") }
+                }
+            }
+        }
+        Text(
+            "已用 ${store.usedBytes() / (1024 * 1024)} MiB / ${library.quotaBytes / (1024 * 1024)} MiB。导入失败不会删除原有皮肤。",
+            fontSize = 11.sp, color = Color(0xFF6B877A),
+        )
+        CoreTools(store)
+    }
+    deleting?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("删除皮肤？") },
+            text = { Text("将删除应用保存的「${store.displayName(entry)}」副本。当前皮肤会先切回经典小茉莉。") },
+            confirmButton = { TextButton(onClick = { store.remove(entry.id); deleting = null }) { Text("删除") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
+private fun CoreTools(store: SkinLibraryStore) {
+    if (!CubismBackend.available) {
+        Text("当前是轻量版。外部 Live2D 模型会保留在皮肤库中，安装官方 Core 版后即可使用。", fontSize = 11.sp, color = Color(0xFF6B877A))
+        return
+    }
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("选择标准 Live2D ZIP，最多 32 MiB。") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            busy = true
+            try {
+                val staging = withContext(Dispatchers.IO) { stageModel(context, uri) }
+                message = when (val result = store.installStagedModel(staging)) {
+                    is SkinInstallResult.Added -> "已安装并切换：${result.entry.name}"
+                    is SkinInstallResult.Duplicate -> "内容相同的皮肤已存在：${result.entry.name}"
+                    is SkinInstallResult.Failed -> result.message
+                }
+            } catch (_: Exception) {
+                message = "导入失败：请检查 ZIP 内的 model3.json、MOC3 和纹理。"
+            } finally { busy = false }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(enabled = !busy, onClick = { picker.launch(arrayOf("application/zip", "application/x-zip-compressed")) }) { Text("导入 Live2D ZIP") }
+        if (busy) Text("处理中…", fontSize = 11.sp, color = Color(0xFF6B877A))
+    }
+    Text(message, fontSize = 11.sp, color = Color(0xFF5B776A))
 }

@@ -1,4 +1,5 @@
 # Gson 反射用到的 data class 字段
+-keep class com.live2d.sdk.cubism.core.** { *; }
 -keep class com.molidx.shared.** { *; }
 -keep class com.molidx.data.** { *; }
 

@@ -1,0 +1,156 @@
+package com.molidx.overlay
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
+import android.graphics.Shader
+import com.live2d.sdk.cubism.core.CubismMoc
+import com.live2d.sdk.cubism.core.CubismModel
+import com.live2d.sdk.cubism.core.Live2DCubismCore
+import java.io.File
+import kotlin.math.min
+
+/** Optional Cubism 5 SDK for Java Core. Normal blend, ordinary masks, no offscreen parts. */
+internal object CubismBackend {
+    const val available = true
+
+    fun load(context: Context, model: String): PetRenderer {
+        if (model == "dew") {
+            fun asset(name: String) = context.assets.open(name).use { it.readBytes() }
+            return create(asset("Dew.moc3"), listOf("Dew.2048/texture_00.png"), ::asset)
+        }
+        require(model.startsWith("pet-") && File(model).name == model)
+        return ModelArchive(File(context.filesDir, model)).use { zip ->
+            create(zip.read(zip.moc), zip.textures) { zip.read(it) }
+        }
+    }
+
+    private fun create(bytes: ByteArray, names: List<String>, read: (String) -> ByteArray): PetRenderer {
+        require(Live2DCubismCore.hasMocConsistency(bytes))
+        val moc = requireNotNull(CubismMoc.instantiate(bytes))
+        var model: CubismModel? = null
+        try {
+            val instance = requireNotNull(moc.instantiateModel())
+            model = instance
+            var pixels = 0L
+            val textures = names.map { name ->
+                val data = read(name)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+                require(bounds.outMimeType == "image/png" && bounds.outWidth in 1..4096 && bounds.outHeight in 1..4096)
+                pixels += bounds.outWidth.toLong() * bounds.outHeight
+                require(pixels <= 8L * 1024 * 1024)
+                requireNotNull(BitmapFactory.decodeByteArray(data, 0, data.size))
+            }
+            return CorePet(moc, instance, textures)
+        } catch (e: Throwable) {
+            model?.close()
+            moc.close()
+            throw e
+        }
+    }
+}
+
+private class CorePet(
+    private val moc: CubismMoc,
+    private val model: CubismModel,
+    textures: List<Bitmap>,
+) : PetRenderer {
+    private val controls = model.parameterViews.mapNotNull { parameter ->
+        Control.entries.find { it.name == parameter.id }?.let { it to parameter }
+    }
+    private val meshes = model.drawableViews
+    init {
+        require(meshes.size in 1..512 && model.offscreenRenderingViews.isEmpty())
+        require(meshes.sumOf { it.vertexPositions.size } <= 200000)
+        require(meshes.all { it.textureIndex in textures.indices })
+        // Standard blend and non-inverted masks only.
+        require(meshes.all { (it.constantFlag.toInt() and 11) == 0 })
+    }
+    private val shaders = textures.map { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+    private val viewport: CoreViewport
+    private val drawOrder = IntArray(meshes.size) { it }
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val clip = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) }
+    private val destination = Rect()
+    private val buffer = Bitmap.createBitmap(384, 384, Bitmap.Config.ARGB_8888)
+    private val surface = Canvas(buffer)
+    private val masks = meshes.first().drawables.masks
+    private val maskCounts = meshes.first().drawables.maskCounts
+    private val coords = Array(meshes.size) { i -> FloatArray(meshes[i].vertexPositions.size) }
+    private val uvs = Array(meshes.size) { i ->
+        val view = meshes[i]
+        val tex = textures[view.textureIndex]
+        val uv = view.vertexUvs
+        FloatArray(uv.size) { j -> if (j % 2 == 0) uv[j] * tex.width else (1f - uv[j]) * tex.height }
+    }
+
+    init {
+        require(maskCounts.size == meshes.size)
+        for (i in meshes.indices) {
+            if (maskCounts[i] == 0) continue
+            require(maskCounts[i] in 1..meshes.size && masks[i].size >= maskCounts[i])
+            require((0 until maskCounts[i]).all { masks[i][it] in meshes.indices })
+        }
+        // Evaluate defaults before the greeting changes the face or hides an eye.
+        model.update()
+        val info = model.canvasInfo
+        val neutral = meshes.filter { it.opacity > 0f && (it.dynamicFlag.toInt() and 1) != 0 }
+        viewport = CoreViewport(
+            neutral.map { it.vertexPositions }, info.sizeInPixels[0], info.sizeInPixels[1],
+            info.pixelsPerUnit, buffer.width,
+        )
+        model.resetDrawableDynamicFlags()
+    }
+
+    private fun drawMesh(i: Int) {
+        val mesh = meshes[i]
+        val xy = coords[i]
+        viewport.project(mesh.vertexPositions, xy)
+        paint.shader = shaders[mesh.textureIndex]
+        paint.alpha = (mesh.opacity * 255).toInt().coerceIn(0, 255)
+        val indices = mesh.indices
+        surface.drawVertices(Canvas.VertexMode.TRIANGLES, xy.size, xy, 0, uvs[i], 0, null, 0, indices, 0, indices.size, paint)
+    }
+
+    override fun draw(canvas: Canvas, w: Int, h: Int, pressed: Float, params: PetParameters) {
+        for ((id, input) in controls) {
+            input.setValue(params[id].coerceIn(input.minimumValue, input.maximumValue))
+        }
+        model.update()
+        val orders = model.renderOrders
+        for (i in meshes.indices) drawOrder[orders[i]] = i
+        buffer.eraseColor(Color.TRANSPARENT)
+        for (i in drawOrder) {
+            if (meshes[i].opacity <= 0f || (meshes[i].dynamicFlag.toInt() and 1) == 0) continue
+            if (maskCounts[i] == 0) {
+                drawMesh(i)
+            } else {
+                surface.saveLayer(0f, 0f, buffer.width.toFloat(), buffer.height.toFloat(), null)
+                for (m in 0 until maskCounts[i]) drawMesh(masks[i][m])
+                surface.saveLayer(0f, 0f, buffer.width.toFloat(), buffer.height.toFloat(), clip)
+                drawMesh(i)
+                surface.restore()
+                surface.restore()
+            }
+        }
+        model.resetDrawableDynamicFlags()
+        val r = (min(w, h) * pressed / 2).toInt()
+        destination.set(w / 2 - r, h / 2 - r, w / 2 + r, h / 2 + r)
+        paint.shader = null
+        paint.alpha = 255
+        canvas.drawBitmap(buffer, null, destination, paint)
+    }
+
+    override fun close() {
+        model.close()
+        moc.close()
+    }
+}

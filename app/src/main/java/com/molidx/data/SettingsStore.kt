@@ -63,6 +63,10 @@ data class Settings(
     val jasmineSize: Float = 1f,
     /** 浮窗面板尺寸倍率 0.8~1.25 */
     val panelSize: Float = 1f,
+    /** 桌宠皮肤兼容字段：false=经典，true+空=分层露铃，true+dew=内置 Live2D/网格，true+pet-*.zip=外部模型。 */
+    val dynamicSkin: Boolean = false,
+    val petModel: String = "",
+    val importedPet: String = "",
 ) {
     /** 实际生效的浮窗主色：默认跟随界面色，用户单独指定后以浮窗设置为准 */
     val effectiveOverlayColor: Int
@@ -324,6 +328,9 @@ class SettingsStore(context: Context) {
             .putString("overlayBackground", next.overlayBackground)
             .putFloat("jasmineSize", next.jasmineSize)
             .putFloat("panelSize", next.panelSize)
+            .putBoolean("dynamicSkin", next.dynamicSkin)
+            .putString("petModel", next.petModel)
+            .putString("importedPet", next.importedPet)
             .putString("fetchedModels", next.fetchedModels.joinToString("\n"))
             .apply()
     }
@@ -395,6 +402,9 @@ class SettingsStore(context: Context) {
             overlayBackground = encPrefs.getString("overlayBackground", "") ?: "",
             jasmineSize = encPrefs.getFloat("jasmineSize", 1f).coerceIn(0.65f, 1.5f),
             panelSize = encPrefs.getFloat("panelSize", 1f).coerceIn(0.8f, 1.25f),
+            dynamicSkin = encPrefs.getBoolean("dynamicSkin", false),
+            petModel = encPrefs.getString("petModel", "").orEmpty(),
+            importedPet = encPrefs.getString("importedPet", "").orEmpty(),
         )
     }
 }

@@ -1,0 +1,58 @@
+{
+  "Version": 3,
+  "Groups": [
+    {
+      "Target": "Parameter",
+      "Ids": [
+        "ParamEyeLOpen",
+        "ParamEyeROpen"
+      ],
+      "Name": "EyeBlink"
+    },
+    {
+      "Target": "Parameter",
+      "Ids": [
+        "ParamMouthOpenY"
+      ],
+      "Name": "LipSync"
+    }
+  ],
+  "FileReferences": {
+    "Moc": "Dew.moc3",
+    "DisplayInfo": "Dew.cdi3.json",
+    "Textures": [
+      "Dew.2048/texture_00.png"
+    ],
+    "Motions": {
+      "Idle": [
+        {
+          "File": "motions/Idle.motion3.json"
+        }
+      ],
+      "Hello": [
+        {
+          "File": "motions/Hello.motion3.json"
+        }
+      ]
+    },
+    "Expressions": [
+      {
+        "Name": "Joy",
+        "File": "expressions/Joy.exp3.json"
+      },
+      {
+        "Name": "Wink",
+        "File": "expressions/Wink.exp3.json"
+      },
+      {
+        "Name": "Shy",
+        "File": "expressions/Shy.exp3.json"
+      },
+      {
+        "Name": "Sleepy",
+        "File": "expressions/Sleepy.exp3.json"
+      }
+    ],
+    "Physics": "physics/Final.physics3.json"
+  }
+}

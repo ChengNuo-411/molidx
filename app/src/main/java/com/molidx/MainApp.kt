@@ -10,8 +10,10 @@ import com.molidx.data.CardStore
 import com.molidx.data.ChatStore
 import com.molidx.data.PersonaStore
 import com.molidx.data.SettingsStore
+import com.molidx.data.SkinLibraryStore
 import com.molidx.overlay.DropletMode
 import com.molidx.overlay.JasmineState
+import com.molidx.overlay.CubismBackend
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class AppContainer(context: Context) {
     val cardStore = CardStore(context)
     val settings = SettingsStore(context)
+    val skins = SkinLibraryStore(context, settings, CubismBackend.available)
     val personas = PersonaStore(context)
     val chats = ChatStore(context)
     val bus = AppBus()

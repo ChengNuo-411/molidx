@@ -99,6 +99,38 @@ DeepSeek、OpenAI 兼容、OpenAI Responses、Anthropic、Gemini 兼容……每
 
 ---
 
+## 🐾 动态桌宠与 Live2D 皮肤
+
+当前版本保留经典小茉莉，同时提供：
+
+- 经典 · 小茉莉。
+- 动态 · 露铃。
+- Live2D · 露铃（配置官方 Cubism Core 时）。
+- 网格 · 露铃（未配置 Core 时的轻量构建）。
+- 多皮肤库存：可同时保存多个自制 Live2D ZIP，不会因为导入新模型删除旧模型。
+- 旧版本 `importedPet` 会在升级时登记到皮肤库，保留旧模型和当前选择。
+- 皮肤导入使用暂存文件、内容哈希去重、512 MiB 默认配额和失败回滚。
+- 选择状态会同步到设置页预览和桌面悬浮窗。
+
+### 轻量版构建
+
+不配置 Cubism SDK 时，使用轻量网格后端：
+
+```bash
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+```
+
+### 官方 Cubism Core 构建
+
+需要自行获取官方 Cubism SDK for Java 5-r.6。官方 AAR 不包含在本仓库中：
+
+```bash
+./gradlew "-PcubismCoreAar=/path/to/CubismSdkForJava-5-r.6/Core/android/Live2DCubismCore.aar" :app:testDebugUnitTest :app:assembleDebug
+```
+
+R6 Core 版只打包 `arm64-v8a`。外部 Live2D ZIP 需要包含一个 Version 3 的 `model3.json`、对应 MOC3 和 1–4 张 PNG 纹理；导入校验会限制压缩包大小、条目、纹理像素和路径。
+
+---
 ## 🔐 权限与隐私
 
 | 权限 | 用途 |
@@ -146,6 +178,7 @@ echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 
 - `app/build/outputs/apk/debug/app-debug.apk`
 - `app/build/outputs/apk/release/app-release.apk`
+- Core ARM64 调试包需要先传入 `-PcubismCoreAar=...`，默认不随仓库分发官方 Core。
 
 > 仓库默认的 `release` 构建复用 debug 签名，方便直接安装体验；正式上架请换成自己的 release keystore，并且**不要把 keystore 或 `local.properties` 提交进仓库**（已加入 `.gitignore`）。
 
@@ -176,8 +209,10 @@ docs/
 
 ## 📌 状态
 
-- 当前版本：**1.8.1**（versionCode 28）
-- 单元测试：**21 项通过**（`SharedCoreTest` 14 + `WordRankerTest` 7）
+- 当前整合版本：**1.8.2-p0-fix1**（versionCode 30）
+- 单元测试：**38 项通过**，包含原作者测试、桌宠动作回归和皮肤库序列化测试
+- Live2D：轻量网格后端与官方 Cubism Core ARM64 后端均已完成编译验证
+- P0：多皮肤库存、旧模型迁移、导入失败回滚和悬浮窗选择同步已完成真机验证
 - 最近更新：
   - **1.8.1**：修复浮窗内长按选中文字后没有「复制」菜单的问题（浮窗自带选择操作条，覆盖对话 / 结果 / 候选 / 人格面板）
   - 1.8.0：全 App 主题 / 字体 / 背景统一，设置分五类，底部导航调整为 5 个入口

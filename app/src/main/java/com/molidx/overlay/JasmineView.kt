@@ -13,10 +13,16 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.OvershootInterpolator
 import com.molidx.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.min
 import kotlin.math.sin
 
@@ -39,10 +45,91 @@ class JasmineView(context: Context) : View(context) {
             field = value
             invalidate()
         }
+    private var dew: DewSkin? = null
+    private var modelName = ""
+    private var renderer: PetRenderer? = null
+    private var tracks: DewTracks? = null
+    private var loading: Job? = null
+    private val controls = PetParameters()
+    private val modelRig = PetRig()
+    var dynamicSkin = false
+        private set
+
+    fun selectSkin(dynamic: Boolean, model: String) {
+        if (dynamicSkin == dynamic && modelName == model) return
+        releaseModel()
+        tracks = null
+        modelRig.say("", 0)
+        dynamicSkin = dynamic
+        modelName = model
+        petBitmaps = null
+        dew = null
+        if (petMode) ensureSkin()
+        invalidate()
+    }
+
+    private fun releaseModel() {
+        loading?.cancel()
+        loading = null
+        renderer?.close()
+        renderer = null
+    }
+
+    fun say(text: String, withVoice: Boolean = false) {
+        if (modelName.isNotEmpty()) modelRig.say(text, SystemClock.uptimeMillis(), withVoice)
+        dew?.rig?.say(text, SystemClock.uptimeMillis(), withVoice)
+        invalidate()
+    }
+
+    private fun ensureSkin() {
+        if (!dynamicSkin) return ensurePetBitmaps()
+        if (modelName.isEmpty()) {
+            if (dew == null) dew = DewSkin(resources)
+            return
+        }
+        if (!isAttachedToWindow || loading != null || renderer != null) return
+        val selected = modelName
+        loading = CoroutineScope(Dispatchers.Main).launch {
+            var pending: PetRenderer? = null
+            var animation = tracks
+            try {
+                withContext(Dispatchers.IO) {
+                    if (selected == "dew" && animation == null) {
+                        animation = resources.assets.open("dew-tracks.json").bufferedReader().use { DewTracks(it.readText()) }
+                    }
+                    pending = try {
+                        CubismBackend.load(context.applicationContext, selected)
+                    } catch (e: Exception) {
+                        android.util.Log.w("Dew", "Core model unavailable", e)
+                        null
+                    } catch (e: LinkageError) {
+                        android.util.Log.w("Dew", "Core ABI unavailable", e)
+                        null
+                    }
+                    if (pending == null) pending = MeshPet(resources.assets)
+                }
+                renderer = pending
+                tracks = animation
+                pending = null
+                if (CubismBackend.available && renderer is MeshPet) {
+                    android.widget.Toast.makeText(context, "模型无法载入，已回退到露铃网格", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                invalidate()
+            } finally {
+                pending?.close()
+            }
+        }
+    }
+
     var petMode: Boolean = false
         set(value) {
             field = value
-            if (value) ensurePetBitmaps()
+            if (value) ensureSkin() else {
+                releaseModel()
+                tracks = null
+                dew = null
+                modelRig.say("", 0)
+            }
             invalidate()
         }
     var petMotion: PetMotion = PetMotion.IDLE
@@ -66,7 +153,11 @@ class JasmineView(context: Context) : View(context) {
     private val controller = GestureController(
         context,
         onGesture = { onGesture(it) },
-        onDrag = { dx, dy -> onDrag(dx, dy) },
+        onDrag = { dx, dy ->
+            dew?.rig?.drag(dx / density, dy / density)
+            if (petMode && modelName.isNotEmpty()) modelRig.drag(dx / density, dy / density)
+            onDrag(dx, dy)
+        },
         onDragEnd = { onDragEnd() },
     )
 
@@ -127,16 +218,19 @@ class JasmineView(context: Context) : View(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         // raiseJasmine() 会把浮窗置于其他面板之上，重新 attach 后会回收位图，需要按当前形态重建
-        if (petMode) ensurePetBitmaps()
+        if (petMode) ensureSkin()
         if (visibility == VISIBLE) startBreath()
     }
 
     override fun onDetachedFromWindow() {
+        releaseModel()
+        controller.cancelPending()
         stopBreath()
         pressAnimator?.cancel()
         bloomAnimator?.cancel()
         petBitmaps?.values?.forEach { if (!it.isRecycled) it.recycle() }
         petBitmaps = null
+        // raiseJasmine() reattaches this same View; keep its pose and speech clock.
         super.onDetachedFromWindow()
     }
 
@@ -195,7 +289,12 @@ class JasmineView(context: Context) : View(context) {
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> setPressedVisual(true)
+            MotionEvent.ACTION_DOWN -> {
+                if (petMode && width > 0 && height > 0) {
+                    controls.look(event.x * 2f / width - 1f, 1f - event.y * 2f / height, SystemClock.uptimeMillis())
+                }
+                setPressedVisual(true)
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> setPressedVisual(false)
         }
         return controller.onTouch(event)
@@ -338,11 +437,31 @@ class JasmineView(context: Context) : View(context) {
     }
 
     private fun drawPet(canvas: Canvas) {
-        val map = petBitmaps ?: return
-        val bmp = map[petMotion] ?: map[PetMotion.IDLE] ?: return
         val w = width.toFloat()
         val h = height.toFloat()
         val phase = breathPhase * 2f * Math.PI.toFloat()
+        val side = min(w, h) * 0.98f
+        val skin = dew
+        val model = renderer
+        if (model != null) {
+            val now = SystemClock.uptimeMillis()
+            modelRig.update(now, petMotion)
+            controls.update(modelRig, petMotion, now)
+            tracks?.apply(now, controls, controls.idleWeight)
+            model.draw(canvas, width, height, pressScale, controls)
+            if (modelRig.speaking) return
+        } else if (skin != null) {
+            skin.draw(canvas, width, height, pressScale, petMotion, SystemClock.uptimeMillis())
+            if (skin.rig.speaking) return
+        } else {
+            drawClassic(canvas, w, h, side, phase)
+        }
+        drawEffects(canvas, w, h, side, phase)
+    }
+
+    private fun drawClassic(canvas: Canvas, w: Float, h: Float, side: Float, phase: Float) {
+        val map = petBitmaps ?: return
+        val bmp = map[petMotion] ?: map[PetMotion.IDLE] ?: return
         val baseScale = 1f + (if (petMotion == PetMotion.IDLE) 0.035f else petMotion.breath * 0.6f) * sin(phase)
         val scale = pressScale * baseScale
         val sway = petMotion.sway * sin(phase)
@@ -351,7 +470,6 @@ class JasmineView(context: Context) : View(context) {
         canvas.translate(w / 2f, h / 2f)
         canvas.rotate(sway)
         canvas.scale(scale, scale)
-        val side = min(w, h) * 0.98f
         petDst.set(-side / 2f, -side / 2f, side / 2f, side / 2f)
         canvas.drawBitmap(bmp, null, petDst, petPaint)
         canvas.restore()
@@ -362,6 +480,9 @@ class JasmineView(context: Context) : View(context) {
             canvas.drawCircle(w * 0.37f, h * 0.56f, side * 0.055f, petBlushPaint)
             canvas.drawCircle(w * 0.63f, h * 0.56f, side * 0.055f, petBlushPaint)
         }
+    }
+
+    private fun drawEffects(canvas: Canvas, w: Float, h: Float, side: Float, phase: Float) {
         when {
             petMotion.sleepy -> {
                 val drift = (phase * 0.5f) % 1f

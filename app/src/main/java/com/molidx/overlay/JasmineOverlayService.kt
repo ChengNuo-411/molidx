@@ -170,6 +170,8 @@ class JasmineOverlayService : Service() {
         scope.launch {
             settings.settings.collect { s ->
                 AppLanguage = s.language
+                // 皮肤库与悬浮窗共享同一份持久选择；合并上游设置页后必须显式通知 JasmineView。
+                jasmineView.selectSkin(s.dynamicSkin, s.petModel)
                 jasmineView.themeColor = s.effectiveOverlayColor
                 jasmineView.alpha = s.jasmineAlpha.coerceIn(0.25f, 1f)
                 resizeJasmineWindow(state == JasmineState.PET_CHAT)
