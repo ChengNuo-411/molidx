@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,8 +55,10 @@ import androidx.compose.ui.unit.sp
 import com.molidx.data.ChatMessage
 import com.molidx.data.ChatSession
 import com.molidx.shared.Prompts
-import com.molidx.ui.JasmineGreen
 import com.molidx.ui.MathRichText
+import com.molidx.ui.OverlayTypography
+import com.molidx.ui.blendColor
+import com.molidx.ui.panelBackground
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -86,16 +89,22 @@ fun PetChatPanel(
     onClearMessages: () -> Unit = {},
     onMoveBy: (Int, Int) -> Unit = { _, _ -> },
     onResizeBy: (Int, Int) -> Unit = { _, _ -> },
+    overlayBackground: String = "",
+    overlayColor: Int = 0x2F8F6A,
+    overlayFontScale: Float = 1f,
+    overlayFontFamily: String = "default",
+    overlayFontWeight: Int = 400,
 ) {
     val glassTop = if (darkMode) Color(0xE61D3028) else Color(0xECFFFFFF)
     val glassBottom = if (darkMode) Color(0xCC12201B) else Color(0xD8F4FBF8)
     val edge = if (darkMode) Color(0x33FFFFFF) else Color(0xB8FFFFFF)
     val ink = if (darkMode) Color(0xFFEAF6F0) else Color(0xFF1B3A2F)
     val sub = if (darkMode) Color(0xFFA6CFBD) else Color(0xFF6B877A)
-    val accent = if (darkMode) Color(0xFF8FE0BC) else Color(0xFF2F8F6A)
+    val accentBase = Color(overlayColor)
+    val accent = if (darkMode) blendColor(accentBase, Color.White, 0.45f) else accentBase
     val assistantBubble = if (darkMode) Color(0x26FFFFFF) else Color(0xE6FFFFFF)
-    val userTop = Color(0xFF2F8F6A)
-    val userBottom = if (darkMode) Color(0xFF47A882) else Color(0xFF58B994)
+    val userTop = accentBase
+    val userBottom = if (darkMode) blendColor(accentBase, Color.White, 0.28f) else blendColor(accentBase, Color.White, 0.18f)
     val inputBg = if (darkMode) Color(0x26FFFFFF) else Color(0xB3FFFFFF)
     val chipBg = if (darkMode) Color(0x1FFFFFFF) else Color(0x14000000)
 
@@ -115,6 +124,7 @@ fun PetChatPanel(
         "😆", "🥺", "🌼", "💤", "😊", "👋", "🫶", "🍃",
     )
 
+    OverlayTypography(overlayFontScale, overlayFontFamily, overlayFontWeight) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -125,7 +135,7 @@ fun PetChatPanel(
                 }
             }
             .clip(RoundedCornerShape(28.dp))
-            .background(Brush.verticalGradient(listOf(glassTop, glassBottom)))
+            .panelBackground(overlayBackground, glassTop, glassBottom)
             .border(1.dp, edge, RoundedCornerShape(28.dp)),
     ) {
         Column(Modifier.fillMaxSize().padding(14.dp)) {
@@ -393,7 +403,7 @@ fun PetChatPanel(
                         .size(46.dp)
                         .alpha(if (canSend) 1f else 0.45f)
                         .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(JasmineGreen, Color(0xFF4FB58E))))
+                        .background(Brush.linearGradient(listOf(accent, userBottom)))
                         .clickable(enabled = canSend) {
                             val t = input.trim()
                             if (t.isNotEmpty()) {
@@ -533,6 +543,7 @@ fun PetChatPanel(
             Text("◢", fontSize = 12.sp, color = sub.copy(alpha = 0.55f))
         }
     }
+    }
 }
 
 private fun isEmojiSticker(text: String): Boolean {
@@ -567,12 +578,14 @@ private fun GlassBubble(
     }
     if (edge != null) modifier = modifier.border(1.dp, edge, shape)
     Box(modifier = modifier.padding(horizontal = 13.dp, vertical = 9.dp)) {
-        MathRichText(
-            text = text,
-            color = color,
-            fontSize = 13.5.sp,
-            lineHeight = 20.sp,
-        )
+        SelectionContainer {
+            MathRichText(
+                text = text,
+                color = color,
+                fontSize = 13.5.sp,
+                lineHeight = 20.sp,
+            )
+        }
     }
 }
 

@@ -72,8 +72,13 @@ import com.molidx.data.ChatSession
 import com.molidx.data.SettingsStore
 import com.molidx.shared.Prompts
 import com.molidx.shared.SolveResultParser
+import com.molidx.ui.AppLanguage
 import com.molidx.ui.JasmineGreen
 import com.molidx.ui.MathRichText
+import com.molidx.ui.OverlayTypography
+import com.molidx.ui.blendColor
+import com.molidx.ui.panelBackground
+import com.molidx.ui.tr
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -147,7 +152,7 @@ class JasmineOverlayService : Service() {
 
         startForeground(NOTIFICATION_ID, buildNotification())
         jasmineView = JasmineView(this).apply {
-            themeColor = settings.current().jasmineThemeColor
+            themeColor = settings.current().effectiveOverlayColor
             onGesture = { gesture -> handleGesture(gesture) }
             onDrag = { dx, dy -> dragBy(dx, dy) }
             onDragEnd = { snapToEdge() }
@@ -163,8 +168,10 @@ class JasmineOverlayService : Service() {
     private fun observeSettings() {
         scope.launch {
             settings.settings.collect { s ->
-                jasmineView.themeColor = s.jasmineThemeColor
-                jasmineView.alpha = s.jasmineAlpha
+                AppLanguage = s.language
+                jasmineView.themeColor = s.effectiveOverlayColor
+                jasmineView.alpha = s.jasmineAlpha.coerceIn(0.25f, 1f)
+                resizeJasmineWindow(state == JasmineState.PET_CHAT)
                 chatView?.alpha = s.panelAlpha
                 resultView?.alpha = s.panelAlpha
                 wordView?.alpha = s.panelAlpha
@@ -174,6 +181,13 @@ class JasmineOverlayService : Service() {
                 thinkingMode.value = s.thinkingMode
                 refreshPersonaName()
                 if (resultView != null) resultView?.setContent { resultContentFull() }
+                if (chatView != null) chatView?.setContent { petChatContent() }
+                if (wordView != null) wordView?.setContent {
+                    wordCandidateContent(
+                        onMoveBy = { dx, dy -> movePanel(wordView, wordParams, dx, dy) },
+                        onResizeBy = { dx, dy -> resizePanel(wordView, wordParams, dx, dy, sizeDp(220), sizeDp(180)) },
+                    )
+                }
             }
         }
     }
@@ -413,7 +427,8 @@ class JasmineOverlayService : Service() {
 
     /** 小茉莉形态下窗口只比角色大一点（126dp），退出时恢复 58dp；以原窗口中心为锚点 */
     private fun resizeJasmineWindow(pet: Boolean) {
-        val target = if (pet) sizeDp(126) else sizeDp(58)
+        val base = if (pet) 126 else 58
+        val target = sizeDp((base * settings.current().jasmineSize).roundToInt())
         if (jasmineParams.width == target && jasmineParams.height == target) return
         val cx = jasmineParams.x + jasmineParams.width / 2
         val cy = jasmineParams.y + jasmineParams.height / 2
@@ -511,6 +526,11 @@ class JasmineOverlayService : Service() {
             streaming = chatStreaming.value,
             thinkingMode = thinkingMode.value,
             darkMode = settings.current().darkMode,
+            overlayBackground = settings.current().overlayBackground,
+            overlayColor = settings.current().effectiveOverlayColor,
+            overlayFontScale = settings.current().overlayFontScale,
+            overlayFontFamily = settings.current().overlayFontFamily,
+            overlayFontWeight = settings.current().overlayFontWeight,
             onSend = { text ->
                 petIdle.notice()
                 // 立即把用户消息放进对话流并进入「正在想」状态，不等模型返回
@@ -596,19 +616,30 @@ class JasmineOverlayService : Service() {
             }
         val view = createOverlayComposeView().apply {
             setContent {
+                val s = settings.current()
+                val accent = ComposeColor(s.effectiveOverlayColor)
+                OverlayTypography(s.overlayFontScale, s.overlayFontFamily, s.overlayFontWeight) {
                 Card(
                     modifier = Modifier.panelDrag { dx, dy ->
                         movePanel(personaPickerView, personaPickerParams, dx, dy)
-                    },
+                    }.panelBackground(
+                        s.overlayBackground,
+                        if (dark) ComposeColor(0xE61D3028) else ComposeColor(0xEEFFFFFF),
+                        if (dark) ComposeColor(0xD114221C) else ComposeColor(0xDCF3FAF6),
+                    ),
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = if (dark) ComposeColor(0xFF1E332B) else ComposeColor(0xFFF7FCFA)),
+                    colors = CardDefaults.cardColors(containerColor = ComposeColor.Transparent),
                 ) {
                     Column(Modifier.padding(12.dp)) {
-                        Text("选择茉莉人设", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = JasmineGreen)
-                        Text("在 App「人格设定」里可 DIY 自定义", fontSize = 11.sp, color = ComposeColor(0xFF5B776A))
+                        SelectionContainer {
+                            Column {
+                                Text("选择茉莉人设", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = accent)
+                                Text("在 App「人格设定」里可 DIY 自定义", fontSize = 11.sp, color = ComposeColor(0xFF5B776A))
+                            }
+                        }
                         personaNames.forEachIndexed { idx, name ->
                             Text(
-                                name, fontSize = 13.sp, color = JasmineGreen,
+                                name, fontSize = 13.sp, color = accent,
                                 modifier = Modifier
                                     .padding(vertical = 6.dp)
                                     .clickable {
@@ -618,6 +649,7 @@ class JasmineOverlayService : Service() {
                             )
                         }
                     }
+                }
                 }
             }
         }
@@ -705,18 +737,21 @@ class JasmineOverlayService : Service() {
         onMoveBy: (Int, Int) -> Unit,
         onResizeBy: (Int, Int) -> Unit,
     ) {
+        val s = settings.current()
+        OverlayTypography(s.overlayFontScale, s.overlayFontFamily, s.overlayFontWeight) {
         val dark = resultDark.value
         val glassTop = if (dark) ComposeColor(0xE61D3028) else ComposeColor(0xEBFFFFFF)
         val glassBottom = if (dark) ComposeColor(0xD114221C) else ComposeColor(0xD9F3FAF6)
         val borderColor = if (dark) ComposeColor(0x33FFFFFF) else ComposeColor(0xB8FFFFFF)
         val fg = if (dark) ComposeColor(0xFFEAF6F0) else ComposeColor(0xFF1B3A2F)
         val sub = if (dark) ComposeColor(0xFFA6CFBD) else ComposeColor(0xFF6B877A)
-        val accent = if (dark) ComposeColor(0xFF8FE0BC) else ComposeColor(0xFF2F8F6A)
+        val accent = if (dark) blendColor(ComposeColor(s.effectiveOverlayColor), ComposeColor.White, 0.45f)
+            else ComposeColor(s.effectiveOverlayColor)
         Box(
             Modifier.fillMaxSize()
                 .panelDrag(onMoveBy)
                 .clip(RoundedCornerShape(26.dp))
-                .background(Brush.verticalGradient(listOf(glassTop, glassBottom)))
+                .panelBackground(s.overlayBackground, glassTop, glassBottom)
                 .border(1.dp, borderColor, RoundedCornerShape(26.dp))
                 .padding(horizontal = 18.dp, vertical = 16.dp),
         ) {
@@ -764,10 +799,10 @@ class JasmineOverlayService : Service() {
                 Column(
                     Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
                 ) {
-                    if (resultSolve.value) {
-                        SolveResultContent(raw = resultBody.value, fg = fg, sub = sub, accent = accent)
-                    } else {
-                        SelectionContainer {
+                    SelectionContainer {
+                        if (resultSolve.value) {
+                            SolveResultContent(raw = resultBody.value, fg = fg, sub = sub, accent = accent)
+                        } else {
                             Text(
                                 resultBody.value,
                                 fontSize = 14.sp,
@@ -794,6 +829,7 @@ class JasmineOverlayService : Service() {
             ) {
                 Text("◢", fontSize = 12.sp, color = sub.copy(alpha = 0.55f))
             }
+        }
         }
     }
 
@@ -852,7 +888,7 @@ class JasmineOverlayService : Service() {
             )
         }
         val rows = (wordCandidates.size + 1) / 2
-        val heightDp = (146 + rows * 52).coerceIn(210, 430)
+        val heightDp = ((146 + rows * 52) * settings.current().panelSize).roundToInt().coerceIn(210, 520)
         val w = panelWidth(330)
         val x = (screenWidth() - w) / 2
         val y = (jasmineParams.y + sizeDp(80)).coerceIn(safeTop(), maxOf(safeTop(), screenHeight() - sizeDp(heightDp)))
@@ -873,19 +909,22 @@ class JasmineOverlayService : Service() {
         onMoveBy: (Int, Int) -> Unit,
         onResizeBy: (Int, Int) -> Unit,
     ) {
-        val dark = settings.current().darkMode
+        val s = settings.current()
+        OverlayTypography(s.overlayFontScale, s.overlayFontFamily, s.overlayFontWeight) {
+        val dark = s.darkMode
         val glassTop = if (dark) ComposeColor(0xE61D3028) else ComposeColor(0xEEFFFFFF)
         val glassBottom = if (dark) ComposeColor(0xD114221C) else ComposeColor(0xDCF3FAF6)
         val borderColor = if (dark) ComposeColor(0x33FFFFFF) else ComposeColor(0xB8FFFFFF)
         val fg = if (dark) ComposeColor(0xFFEAF6F0) else ComposeColor(0xFF1B3A2F)
         val sub = if (dark) ComposeColor(0xFFA6CFBD) else ComposeColor(0xFF6B877A)
-        val accent = if (dark) ComposeColor(0xFF8FE0BC) else ComposeColor(0xFF2F8F6A)
+        val accent = if (dark) blendColor(ComposeColor(s.effectiveOverlayColor), ComposeColor.White, 0.45f)
+            else ComposeColor(s.effectiveOverlayColor)
         val chipBg = if (dark) ComposeColor(0x1FFFFFFF) else ComposeColor(0x14000000)
         Box(
             Modifier.fillMaxSize()
                 .panelDrag(onMoveBy)
                 .clip(RoundedCornerShape(26.dp))
-                .background(Brush.verticalGradient(listOf(glassTop, glassBottom)))
+                .panelBackground(s.overlayBackground, glassTop, glassBottom)
                 .border(1.dp, borderColor, RoundedCornerShape(26.dp))
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
@@ -898,6 +937,16 @@ class JasmineOverlayService : Service() {
                         Text("选择要查的词", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = accent)
                         Text("仅在选区文字内提取 · 专业 / 高频词优先", fontSize = 10.sp, color = sub)
                     }
+                    Box(
+                        Modifier.clip(RoundedCornerShape(12.dp)).background(chipBg)
+                            .clickable {
+                                Haptics.tap(this@JasmineOverlayService)
+                                copyPlainText(wordFullText.value, "选区文字")
+                            }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { Text("复制", fontSize = 11.sp, color = sub) }
+                    Spacer(Modifier.size(6.dp))
                     Box(
                         Modifier.size(28.dp).clip(CircleShape).background(chipBg)
                             .clickable { Haptics.tap(this@JasmineOverlayService); closeAllPanels() },
@@ -962,6 +1011,7 @@ class JasmineOverlayService : Service() {
                 }
             }
         }
+        }
     }
 
     private fun hideWordCandidates() {
@@ -1005,10 +1055,13 @@ class JasmineOverlayService : Service() {
     }
 
     private fun copyResultText() {
-        val text = resultBody.value
+        copyPlainText(resultBody.value, "茉莉结果")
+    }
+
+    private fun copyPlainText(text: String, label: String) {
         if (text.isBlank()) return
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        cm?.setPrimaryClip(ClipData.newPlainText("茉莉结果", text))
+        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
         Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show()
     }
 
@@ -1101,20 +1154,29 @@ class JasmineOverlayService : Service() {
         return statusBar + sizeDp(12)
     }
     private fun safeMargin(): Int = sizeDp(10)
-    private fun panelWidth(targetDp: Int): Int = (screenWidth() * 0.88f).toInt().coerceAtMost(sizeDp(targetDp))
+    private fun panelWidth(targetDp: Int): Int {
+        val scaled = (targetDp * settings.current().panelSize).roundToInt()
+        return (screenWidth() * 0.88f).toInt().coerceAtMost(sizeDp(scaled))
+    }
 
     private fun initialX(): Int = screenWidth() - sizeDp(58) - safeMargin()
     private fun initialY(): Int = (screenHeight() / 3).coerceAtLeast(safeTop())
 
     private fun petChatWidth(): Int = panelWidth(320)
     private fun panelAlpha(): Float = settings.current().panelAlpha.coerceIn(0.25f, 1f)
-    private fun petChatHeight(): Int = (screenHeight() * 0.62f).toInt().coerceIn(sizeDp(300), sizeDp(460))
+    private fun petChatHeight(): Int {
+        val k = settings.current().panelSize.coerceIn(0.8f, 1.25f)
+        return (screenHeight() * 0.62f * k).toInt().coerceIn(sizeDp(300), sizeDp(560))
+    }
     private fun petChatX(): Int = (screenWidth() - petChatWidth()) / 2
     private fun petChatY(): Int = (screenHeight() - petChatHeight()) / 2
     private fun dropletX(): Int = (screenWidth() - sizeDp(252)) / 2
     private fun dropletY(): Int = (jasmineParams.y + sizeDp(68)).coerceIn(safeTop(), screenHeight() - sizeDp(110))
     private fun resultWidth(): Int = panelWidth(320)
-    private fun resultHeight(): Int = (screenHeight() * 0.66f).toInt().coerceIn(sizeDp(300), sizeDp(560))
+    private fun resultHeight(): Int {
+        val k = settings.current().panelSize.coerceIn(0.8f, 1.25f)
+        return (screenHeight() * 0.66f * k).toInt().coerceIn(sizeDp(300), sizeDp(680))
+    }
     private fun resultX(): Int = (screenWidth() - resultWidth()) / 2
     private fun resultY(): Int = (screenHeight() - resultHeight()) / 2
 

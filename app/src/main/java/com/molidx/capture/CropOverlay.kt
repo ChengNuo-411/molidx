@@ -289,6 +289,8 @@ class CropOverlay(
                     draggingMove = false
                     if (abs(dx) <= touchSlop && abs(dy) <= touchSlop) {
                         handleSelectionTap(x, y)
+                    } else {
+                        normalizeSelection()
                     }
                     animateToTarget()
                     return true
@@ -296,7 +298,7 @@ class CropOverlay(
                 if (resizeEdges != 0) {
                     val wasTap = abs(dx) <= touchSlop && abs(dy) <= touchSlop
                     resizeEdges = 0
-                    if (wasTap) handleSelectionTap(x, y)
+                    if (wasTap) handleSelectionTap(x, y) else normalizeSelection()
                     animateToTarget()
                     return true
                 }
@@ -305,6 +307,7 @@ class CropOverlay(
                     if (rect.width() >= minSize && rect.height() >= minSize) {
                         snapNewSelection()
                         hasSelection = true
+                        normalizeSelection()
                         showConfirm = true
                         visualRect.set(rect)
                         Haptics.done(context)
@@ -547,6 +550,11 @@ class CropOverlay(
         if (confirmed) return
         val chosen = RectF(if (!visualRect.isEmpty) visualRect else rect)
         clampRect(chosen)
+        // 确认前把被选区切断的文字/气泡补全，保证不会只截到半个词
+        rect.set(chosen)
+        normalizeSelection()
+        chosen.set(rect)
+        clampRect(chosen)
         if (chosen.width() < minSize || chosen.height() < minSize) {
             Haptics.error(context)
             resetSelection()
@@ -559,6 +567,51 @@ class CropOverlay(
         removeCallbacks(smoothRunnable)
         Haptics.done(context)
         onRegionSelected(viewToScreen(chosen))
+    }
+
+    /**
+     * 把被选区切到一半的文字/气泡框完整包进来：
+     * - 只在移动/缩放结束或确认时执行，不打断拖动，手动调整仍然自由；
+     * - 只纳入与选区明显相交且尺寸不夸张的框，避免选区一下扩到整屏；
+     * - 循环至稳定，最多 5 轮，防止相邻框连锁无限扩大。
+     */
+    private fun normalizeSelection() {
+        if (rect.isEmpty) return
+        val baseArea = rect.width() * rect.height()
+        val gapX = 8f * d
+        val gapY = 6f * d
+        var rounds = 0
+        while (rounds++ < 5) {
+            var grown = false
+            val current = RectF(rect)
+            for (b in snapBoxes) {
+                if (b.left >= current.left - 0.5f && b.top >= current.top - 0.5f &&
+                    b.right <= current.right + 0.5f && b.bottom <= current.bottom + 0.5f
+                ) continue
+                val ix = max(0f, min(current.right, b.right) - max(current.left, b.left))
+                val iy = max(0f, min(current.bottom, b.bottom) - max(current.top, b.top))
+                if (ix < gapX || iy < gapY) continue
+                val union = RectF(
+                    min(current.left, b.left), min(current.top, b.top),
+                    max(current.right, b.right), max(current.bottom, b.bottom),
+                )
+                // 选区最多扩大 3.5 倍面积；避免把整段长文或整屏都圈进来
+                if (union.width() * union.height() > baseArea * 3.5f) continue
+                if (b.width() > current.width() * 2.4f + 24f * d ||
+                    b.height() > current.height() * 2.0f + 32f * d
+                ) continue
+                clampRect(union)
+                if (union.left < current.left - 0.5f || union.top < current.top - 0.5f ||
+                    union.right > current.right + 0.5f || union.bottom > current.bottom + 0.5f
+                ) {
+                    rect.set(union)
+                    current.set(union)
+                    grown = true
+                }
+            }
+            if (!grown) break
+        }
+        clampRect()
     }
 
     /** 让 visualRect 平滑追向 rect */

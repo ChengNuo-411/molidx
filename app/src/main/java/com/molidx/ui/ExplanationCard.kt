@@ -28,11 +28,6 @@ import com.molidx.shared.Card
 import com.molidx.shared.LinkTerm
 import com.molidx.shared.Prompts
 
-val JasmineGreen = Color(0xFF2F8F6A)
-val JasmineMint = Color(0xFFE6FAF1)
-val JasmineOutline = Color(0xFF8FD2B7)
-val JasmineGold = Color(0xFFF8D86C)
-
 /** 双读法释义卡：复用扩展的全部字段与交互（收藏 / 再查一次 / 点芯片继续查 / 分享） */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

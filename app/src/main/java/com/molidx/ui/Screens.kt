@@ -1,8 +1,15 @@
 package com.molidx.ui
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,7 +18,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -30,7 +39,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -43,7 +55,9 @@ import com.molidx.shared.Card
 import com.molidx.shared.LlmClient
 import com.molidx.shared.Prompts
 import com.molidx.shared.ProviderPresets
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 权限引导：悬浮窗 / 无障碍 / 截屏授权 / API Key */
 @Composable
@@ -159,12 +173,131 @@ fun ReviewScreen(
     }
 }
 
-/** 设置页：服务商 / 协议 / API 配置、模型管理、交互说明与玩法开关 */
+/** 设置首页：五大分类入口（界面/浮窗/模型/截图/关于） */
 @Composable
 fun SettingsScreen(
     settingsStore: SettingsStore,
     onApiKeyChange: (String) -> Boolean,
     onOpenSystemSettings: () -> Unit,
+) {
+    var page by remember { mutableStateOf("home") }
+    val ctxHolder = LocalContext.current
+    val settings by settingsStore.settings.collectAsStateWithLifecycle()
+    when (page) {
+        "models" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SubHeader(tr("模型选择")) { page = "home" }
+            ModelSettingsPage(settingsStore, onApiKeyChange)
+        }
+        "capture" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SubHeader(tr("截图方式")) { page = "home" }
+            CaptureSettingsPage(settingsStore)
+        }
+        "overlay" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SubHeader(tr("浮窗设置")) { page = "home" }
+            OverlaySettingsPage(settingsStore)
+        }
+        "interface" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SubHeader(tr("界面设置")) { page = "home" }
+            InterfaceSettingsPage(settingsStore)
+        }
+        "about" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SubHeader(tr("关于")) { page = "home" }
+            AboutPage(settingsStore, onOpenSystemSettings)
+        }
+        else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CategoryCard("🎨", tr("界面设置"), tr("颜色、字体、语言、背景、深色模式")) { page = "interface" }
+            CategoryCard("✨", tr("浮窗设置"), tr("小茉莉外观、字体、透明度、大小、背景")) { page = "overlay" }
+            CategoryCard("🧠", tr("模型选择"), tr("服务商、协议、API Key、模型与思考强度")) { page = "models" }
+            CategoryCard("✂", tr("截图方式"), tr("两点 / 三点截图与磁吸选区")) { page = "capture" }
+            CategoryCard("ℹ️", tr("关于"), tr("版本、交互说明、权限与诊断")) { page = "about" }
+            Text("当前服务商：${ProviderPresets.find(settings.providerId).name} · 模型：${settings.model}",
+                fontSize = 11.sp, color = Color(0xFF8A9A93))
+        }
+    }
+}
+
+@Composable
+private fun AboutPage(settingsStore: SettingsStore, onOpenSystemSettings: () -> Unit) {
+    val ctx = LocalContext.current
+    val settings by settingsStore.settings.collectAsStateWithLifecycle()
+    val version = remember {
+        runCatching {
+            val pm = ctx.packageManager
+            val info = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                pm.getPackageInfo(ctx.packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0))
+            } else {
+                pm.getPackageInfo(ctx.packageName, 0)
+            }
+            info.versionName ?: "?"
+        }.getOrDefault("?")
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = JasmineMint.copy(alpha = 0.72f)),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("molidx · 茉莉花"), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = JasmineGreen)
+            Text("${tr("版本")} $version", fontSize = 13.sp, color = Color(0xFF5B776A))
+            Text(tr("桌宠陪聊、浮窗查词与截图解题，全部在浮窗内完成。"), fontSize = 13.sp, color = Color(0xFF5B776A))
+            Text(tr("模型由用户自行配置的第三方接口提供，解释与答案仅供参考。"), fontSize = 12.sp, color = Color(0xFF8A9A93))
+        }
+    }
+    SectionTitle(tr("交互说明"))
+    Text("单击茉莉花 → 小茉莉桌宠对话；双击 → 截屏框选查词 / 解题；长按 → 进入隐身模式。隐身模式为锁定态：单击、双击无效，只有长按才能退出。",
+        fontSize = 12.sp, color = Color(0xFF5B776A))
+    SectionTitle(tr("诊断与权限"))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = onOpenSystemSettings) { Text(tr("系统无障碍设置")) }
+        OutlinedButton(onClick = {
+            val trace = com.molidx.overlay.OverlayTrace.snapshot()
+            if (trace.isBlank()) {
+                Toast.makeText(ctx, "暂无浮窗日志，请先在桌面操作茉莉花", Toast.LENGTH_SHORT).show()
+            } else {
+                val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("molidx-overlay-trace", trace))
+                Toast.makeText(ctx, "浮窗诊断日志已复制", Toast.LENGTH_SHORT).show()
+            }
+        }) { Text(tr("复制浮窗诊断日志")) }
+    }
+    Text("当前服务商：${ProviderPresets.find(settings.providerId).name} · 模型：${settings.model}",
+        fontSize = 11.sp, color = Color(0xFF8A9A93))
+}
+
+@Composable
+private fun SubHeader(title: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)) {
+            Text("‹ " + tr("返回"), fontSize = 13.sp)
+        }
+        Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = JasmineGreen)
+    }
+}
+
+@Composable
+private fun CategoryCard(icon: String, title: String, subtitle: String, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = JasmineMint.copy(alpha = 0.9f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(icon, fontSize = 24.sp)
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1B3A2F))
+                Text(subtitle, fontSize = 11.sp, color = Color(0xFF6B877A))
+            }
+            Text("›", fontSize = 22.sp, color = JasmineGreen)
+        }
+    }
+}
+
+/** 旧版模型配置内容（现位于「模型选择」子页） */
+@Composable
+private fun ModelSettingsPage(
+    settingsStore: SettingsStore,
+    onApiKeyChange: (String) -> Boolean,
 ) {
     val settings by settingsStore.settings.collectAsStateWithLifecycle()
     val hasApiKey by settingsStore.hasApiKey.collectAsStateWithLifecycle()
@@ -343,7 +476,15 @@ fun SettingsScreen(
             Text("已选服务商：${preset.name}", fontSize = 11.sp, color = Color(0xFF6B877A))
         }
 
-        SectionTitle("框选截图方式")
+    }
+}
+
+
+@Composable
+private fun CaptureSettingsPage(settingsStore: SettingsStore) {
+    val settings by settingsStore.settings.collectAsStateWithLifecycle()
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionTitle(tr("框选截图方式"))
         ChipRow(
             labels = CropMode.entries.map { it.label },
             selected = CropMode.fromId(settings.cropMode).label,
@@ -356,40 +497,217 @@ fun SettingsScreen(
             "${CropMode.fromId(settings.cropMode).label}：${CropMode.fromId(settings.cropMode).hint}。选好区域后可拖动选区调整位置，双击选区弹出确定 / 取消，确定后选择「解题」或「查词」。",
             fontSize = 11.sp, color = Color(0xFF6B877A),
         )
+        SectionTitle("磁吸选区")
+        Text(
+            "选区靠近文字行、评论气泡或明显文字边界时，边框会自动吸附并完整包住文字，不会把字词从中间切断。手动拖动或缩放后磁吸解除，再次靠近文字边界时恢复。",
+            fontSize = 12.sp, color = Color(0xFF5B776A),
+        )
+        SectionTitle(tr("交互说明"))
+        Text(
+            "单击茉莉花 → 小茉莉桌宠对话；双击 → 截屏框选查词 / 解题；长按 → 进入隐身模式。隐身模式为锁定态：单击、双击无效，只有长按才能退出。",
+            fontSize = 12.sp, color = Color(0xFF5B776A),
+        )
+    }
+}
 
-        SectionTitle("交互说明")
-        Text("单击茉莉花 → 小茉莉桌宠对话；双击 → 截屏框选查词 / 解题；长按 → 进入隐身模式。隐身模式为锁定态：单击、双击无效，只有长按才能退出。",
-            fontSize = 12.sp, color = Color(0xFF5B776A))
-
-        SectionTitle("浮窗透明度")
+@Composable
+private fun OverlaySettingsPage(settingsStore: SettingsStore) {
+    val settings by settingsStore.settings.collectAsStateWithLifecycle()
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionTitle(tr("颜色设置"))
+        SwitchRow(tr("跟随界面颜色"), settings.overlayFollowUiColor) {
+            settingsStore.update {
+                it.copy(overlayFollowUiColor = it.overlayFollowUiColor.not(),
+                    overlayThemeColor = if (it.overlayFollowUiColor) it.uiThemeColor else it.overlayThemeColor)
+            }
+        }
+        if (settings.overlayFollowUiColor) {
+            Text("浮窗颜色跟随界面设置（界面设置优先）。取消跟随即可给浮窗单独配色。",
+                fontSize = 11.sp, color = Color(0xFF6B877A))
+        } else {
+            ColorPicker("浮窗颜色", settings.overlayThemeColor) { argb ->
+                settingsStore.update { it.copy(overlayThemeColor = argb) }
+            }
+        }
+        SectionTitle(tr("字体大小与粗细"))
+        FontControls(
+            fontScale = settings.overlayFontScale,
+            fontWeight = settings.overlayFontWeight,
+            fontFamily = settings.overlayFontFamily,
+            language = settings.language,
+            onFontScale = { v -> settingsStore.update { it.copy(overlayFontScale = v) } },
+            onWeight = { v -> settingsStore.update { it.copy(overlayFontWeight = v) } },
+            onFamily = { v -> settingsStore.update { it.copy(overlayFontFamily = v) } },
+            onLanguage = { v -> settingsStore.update { it.copy(language = v) } },
+        )
+        SectionTitle(tr("浮窗透明度"))
         SliderRow("茉莉浮窗（花 / 桌宠 / 隐身）", settings.jasmineAlpha) { v ->
             settingsStore.update { it.copy(jasmineAlpha = v) }
         }
         SliderRow("弹出界面（对话 / 结果 / 候选词）", settings.panelAlpha) { v ->
             settingsStore.update { it.copy(panelAlpha = v) }
         }
+        SectionTitle("浮窗大小")
+        SliderRowRange("小茉莉大小", settings.jasmineSize, 0.65f..1.5f) { v ->
+            settingsStore.update { it.copy(jasmineSize = v) }
+        }
+        SliderRowRange("弹出界面大小", settings.panelSize, 0.8f..1.25f) { v ->
+            settingsStore.update { it.copy(panelSize = v) }
+        }
+        BackgroundRow(
+            title = "浮窗背景设置",
+            path = settings.overlayBackground,
+            prefix = "overlay",
+        ) { newPath -> settingsStore.update { it.copy(overlayBackground = newPath) } }
+    }
+}
 
-        SwitchRow("夜间深色模式", settings.darkMode) {
+@Composable
+private fun InterfaceSettingsPage(settingsStore: SettingsStore) {
+    val settings by settingsStore.settings.collectAsStateWithLifecycle()
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        ColorPicker("颜色设置", settings.uiThemeColor) { argb ->
+            settingsStore.update {
+                it.copy(
+                    uiThemeColor = argb,
+                    overlayThemeColor = if (it.overlayFollowUiColor) argb else it.overlayThemeColor,
+                )
+            }
+        }
+        SectionTitle(tr("字体大小与粗细"))
+        FontControls(
+            fontScale = settings.uiFontScale,
+            fontWeight = settings.uiFontWeight,
+            fontFamily = settings.uiFontFamily,
+            language = settings.language,
+            onFontScale = { v -> settingsStore.update { it.copy(uiFontScale = v) } },
+            onWeight = { v -> settingsStore.update { it.copy(uiFontWeight = v) } },
+            onFamily = { v -> settingsStore.update { it.copy(uiFontFamily = v) } },
+            onLanguage = { v -> settingsStore.update { it.copy(language = v) } },
+        )
+        BackgroundRow(
+            title = "界面背景设置",
+            path = settings.uiBackground,
+            prefix = "ui",
+        ) { newPath -> settingsStore.update { it.copy(uiBackground = newPath) } }
+        SectionTitle("其他")
+        SwitchRow(tr("夜间深色模式"), settings.darkMode) {
             settingsStore.update { it.copy(darkMode = it.darkMode.not()) }
         }
-        SwitchRow("一键分享释义卡", settings.shareCardEnabled) {
+        SwitchRow(tr("一键分享释义卡"), settings.shareCardEnabled) {
             settingsStore.update { it.copy(shareCardEnabled = it.shareCardEnabled.not()) }
         }
-        SwitchRow("本地词汇收集册", settings.localCollectionEnabled) {
+        SwitchRow(tr("本地词汇收集册"), settings.localCollectionEnabled) {
             settingsStore.update { it.copy(localCollectionEnabled = it.localCollectionEnabled.not()) }
         }
+    }
+}
 
-        OutlinedButton(onClick = onOpenSystemSettings) { Text("系统无障碍设置") }
-        OutlinedButton(onClick = {
-            val trace = com.molidx.overlay.OverlayTrace.snapshot()
-            if (trace.isBlank()) {
-                android.widget.Toast.makeText(context, "暂无浮窗日志，请先在桌面操作茉莉花", android.widget.Toast.LENGTH_SHORT).show()
-            } else {
-                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("molidx-overlay-trace", trace))
-                android.widget.Toast.makeText(context, "浮窗诊断日志已复制", android.widget.Toast.LENGTH_SHORT).show()
+@Composable
+private fun ColorPicker(label: String, current: Int, onPick: (Int) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        SectionTitle(tr(label))
+        ThemePresets.forEach { (name, argb) ->
+            Row(
+                Modifier.fillMaxWidth().clickable { onPick(argb) }.padding(vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    Modifier.size(22.dp).border(
+                        2.dp,
+                        if (current == argb) Color(argb) else Color(0xFFB8C7C0),
+                        CircleShape,
+                    ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (current == argb) Box(Modifier.size(10.dp).background(Color(argb), CircleShape))
+                }
+                Text(tr(name), fontSize = 15.sp, color = Color(0xFF1B3A2F), modifier = Modifier.weight(1f))
+                Box(Modifier.size(12.dp).background(Color(argb), CircleShape))
             }
-        }) { Text("复制浮窗诊断日志") }
+        }
+    }
+}
+
+@Composable
+private fun FontControls(
+    fontScale: Float,
+    fontWeight: Int,
+    fontFamily: String,
+    language: String,
+    onFontScale: (Float) -> Unit,
+    onWeight: (Int) -> Unit,
+    onFamily: (String) -> Unit,
+    onLanguage: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SliderRowRange("字体大小", fontScale, 0.85f..1.3f, onChange = onFontScale)
+        Text("粗细", fontSize = 12.sp, color = Color(0xFF5B776A))
+        ChipRow(
+            labels = FontWeightOptions.map { tr(it.first) },
+            selected = FontWeightOptions.firstOrNull { it.second == fontWeight }?.first?.let { tr(it) },
+            onPick = { label ->
+                FontWeightOptions.firstOrNull { tr(it.first) == label }?.let { onWeight(it.second) }
+            },
+        )
+        Text(tr("字体选择"), fontSize = 12.sp, color = Color(0xFF5B776A))
+        ChipRow(
+            labels = FontFamilyOptions.map { tr(it.first) },
+            selected = FontFamilyOptions.firstOrNull { it.second == fontFamily }?.first?.let { tr(it) },
+            onPick = { label ->
+                FontFamilyOptions.firstOrNull { tr(it.first) == label }?.let { onFamily(it.second) }
+            },
+        )
+        Text(tr("修改语言"), fontSize = 12.sp, color = Color(0xFF5B776A))
+        ChipRow(
+            labels = listOf("中文", "English"),
+            selected = if (language == "en") "English" else "中文",
+            onPick = { label -> onLanguage(if (label == "English") "en" else "zh") },
+        )
+    }
+}
+
+@Composable
+private fun BackgroundRow(
+    title: String,
+    path: String,
+    prefix: String,
+    onPath: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) { saveBackgroundImage(context, uri, prefix) }
+                if (saved != null) {
+                    onPath(saved)
+                } else {
+                    Toast.makeText(context, "图片读取失败，请换一张试试", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionTitle(tr(title))
+        val img = rememberBackgroundImage(path)
+        if (img != null) {
+            Image(
+                bitmap = img,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(14.dp)),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { launcher.launch("image/*") }) { Text(tr("选择照片")) }
+            if (path.isNotBlank()) {
+                OutlinedButton(onClick = { onPath("") }) { Text(tr("恢复默认")) }
+            }
+        }
+        Text(if (path.isBlank()) tr("未设置背景") else "已设置背景：${java.io.File(path).name}",
+            fontSize = 11.sp, color = Color(0xFF6B877A))
     }
 }
 
@@ -421,6 +739,16 @@ private fun ChipRow(labels: List<String>, selected: String?, onPick: (String) ->
 
 @Composable
 private fun SliderRow(label: String, value: Float, onChange: (Float) -> Unit) {
+    SliderRowRange(label, value, 0.25f..1f, onChange = onChange)
+}
+
+@Composable
+private fun SliderRowRange(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+) {
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -431,9 +759,9 @@ private fun SliderRow(label: String, value: Float, onChange: (Float) -> Unit) {
             Text("${(value * 100).toInt()}%", fontSize = 12.sp, color = Color(0xFF5B776A))
         }
         Slider(
-            value = value,
-            onValueChange = { onChange(it.coerceIn(0.25f, 1f)) },
-            valueRange = 0.25f..1f,
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = { onChange(it.coerceIn(range.start, range.endInclusive)) },
+            valueRange = range,
             modifier = Modifier.fillMaxWidth(),
         )
     }

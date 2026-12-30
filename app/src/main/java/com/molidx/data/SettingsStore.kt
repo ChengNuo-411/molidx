@@ -40,7 +40,34 @@ data class Settings(
     val panelAlpha: Float = 1f,
     /** 模型思考强度：auto / off / low / high / max */
     val thinkingMode: String = Prompts.THINKING_AUTO,
-)
+    // ---------- App 界面外观 ----------
+    /** 界面主色（ARGB） */
+    val uiThemeColor: Int = 0x2F8F6A,
+    /** 浮窗主色（ARGB）；overlayFollowUiColor=true 时跟随界面 */
+    val overlayThemeColor: Int = 0x2F8F6A,
+    val overlayFollowUiColor: Boolean = true,
+    val uiFontScale: Float = 1f,
+    val uiFontWeight: Int = 400,
+    val uiFontFamily: String = "default",
+    /** 界面与浮窗共用的语言：zh / en */
+    val language: String = "zh",
+    /** 用户选择的 App 背景图路径（应用私有目录），空=默认 */
+    val uiBackground: String = "",
+    // ---------- 浮窗外观 ----------
+    val overlayFontScale: Float = 1f,
+    val overlayFontWeight: Int = 400,
+    val overlayFontFamily: String = "default",
+    /** 浮窗（对话/结果/候选/人格）背景图路径 */
+    val overlayBackground: String = "",
+    /** 茉莉花 / 小茉莉尺寸倍率 0.65~1.5 */
+    val jasmineSize: Float = 1f,
+    /** 浮窗面板尺寸倍率 0.8~1.25 */
+    val panelSize: Float = 1f,
+) {
+    /** 实际生效的浮窗主色：默认跟随界面色，用户单独指定后以浮窗设置为准 */
+    val effectiveOverlayColor: Int
+        get() = if (overlayFollowUiColor) uiThemeColor else overlayThemeColor
+}
 
 /** 单个服务商独立保存的模型配置（API Key 单独存于加密存储，不进 JSON） */
 private data class ProviderProfile(
@@ -241,6 +268,15 @@ class SettingsStore(context: Context) {
                 jasmineAlpha = next0.jasmineAlpha.coerceIn(0.25f, 1f),
                 panelAlpha = next0.panelAlpha.coerceIn(0.25f, 1f),
                 thinkingMode = Prompts.normalizeThinking(next0.thinkingMode),
+                uiFontScale = next0.uiFontScale.coerceIn(0.85f, 1.3f),
+                overlayFontScale = next0.overlayFontScale.coerceIn(0.85f, 1.3f),
+                uiFontWeight = next0.uiFontWeight.takeIf { it in listOf(400, 500, 600, 700) } ?: 400,
+                overlayFontWeight = next0.overlayFontWeight.takeIf { it in listOf(400, 500, 600, 700) } ?: 400,
+                uiFontFamily = next0.uiFontFamily.takeIf { it in setOf("default", "serif", "mono", "cursive") } ?: "default",
+                overlayFontFamily = next0.overlayFontFamily.takeIf { it in setOf("default", "serif", "mono", "cursive") } ?: "default",
+                language = if (next0.language == "en") "en" else "zh",
+                jasmineSize = next0.jasmineSize.coerceIn(0.65f, 1.5f),
+                panelSize = next0.panelSize.coerceIn(0.8f, 1.25f),
             )
         } else next0
         if (next.providerId != prev.providerId) {
@@ -274,6 +310,20 @@ class SettingsStore(context: Context) {
             .putFloat("jasmineAlpha", next.jasmineAlpha.coerceIn(0.25f, 1f))
             .putFloat("panelAlpha", next.panelAlpha.coerceIn(0.25f, 1f))
             .putString("thinkingMode", Prompts.normalizeThinking(next.thinkingMode))
+            .putInt("uiThemeColor", next.uiThemeColor)
+            .putInt("overlayThemeColor", next.overlayThemeColor)
+            .putBoolean("overlayFollowUiColor", next.overlayFollowUiColor)
+            .putFloat("uiFontScale", next.uiFontScale)
+            .putInt("uiFontWeight", next.uiFontWeight)
+            .putString("uiFontFamily", next.uiFontFamily)
+            .putString("language", next.language)
+            .putString("uiBackground", next.uiBackground)
+            .putFloat("overlayFontScale", next.overlayFontScale)
+            .putInt("overlayFontWeight", next.overlayFontWeight)
+            .putString("overlayFontFamily", next.overlayFontFamily)
+            .putString("overlayBackground", next.overlayBackground)
+            .putFloat("jasmineSize", next.jasmineSize)
+            .putFloat("panelSize", next.panelSize)
             .putString("fetchedModels", next.fetchedModels.joinToString("\n"))
             .apply()
     }
@@ -331,6 +381,20 @@ class SettingsStore(context: Context) {
             jasmineAlpha = encPrefs.getFloat("jasmineAlpha", 1f).coerceIn(0.25f, 1f),
             panelAlpha = encPrefs.getFloat("panelAlpha", 1f).coerceIn(0.25f, 1f),
             thinkingMode = Prompts.normalizeThinking(encPrefs.getString("thinkingMode", Prompts.THINKING_AUTO)),
+            uiThemeColor = encPrefs.getInt("uiThemeColor", 0x2F8F6A),
+            overlayThemeColor = encPrefs.getInt("overlayThemeColor", 0x2F8F6A),
+            overlayFollowUiColor = encPrefs.getBoolean("overlayFollowUiColor", true),
+            uiFontScale = encPrefs.getFloat("uiFontScale", 1f).coerceIn(0.85f, 1.3f),
+            uiFontWeight = encPrefs.getInt("uiFontWeight", 400),
+            uiFontFamily = encPrefs.getString("uiFontFamily", "default") ?: "default",
+            language = if (encPrefs.getString("language", "zh") == "en") "en" else "zh",
+            uiBackground = encPrefs.getString("uiBackground", "") ?: "",
+            overlayFontScale = encPrefs.getFloat("overlayFontScale", 1f).coerceIn(0.85f, 1.3f),
+            overlayFontWeight = encPrefs.getInt("overlayFontWeight", 400),
+            overlayFontFamily = encPrefs.getString("overlayFontFamily", "default") ?: "default",
+            overlayBackground = encPrefs.getString("overlayBackground", "") ?: "",
+            jasmineSize = encPrefs.getFloat("jasmineSize", 1f).coerceIn(0.65f, 1.5f),
+            panelSize = encPrefs.getFloat("panelSize", 1f).coerceIn(0.8f, 1.25f),
         )
     }
 }

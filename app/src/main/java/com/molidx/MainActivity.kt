@@ -12,7 +12,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -24,19 +27,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -50,8 +63,14 @@ import com.molidx.shared.Card
 import com.molidx.ui.CardLibraryScreen
 import com.molidx.ui.ChatHistoryScreen
 import com.molidx.ui.ExplanationCard
+import com.molidx.ui.AppLanguage
+import com.molidx.ui.appTypography
 import com.molidx.ui.JasmineGreen
 import com.molidx.ui.JasmineMint
+import com.molidx.ui.applyUiTheme
+import com.molidx.ui.fontFamilyFor
+import com.molidx.ui.rememberBackgroundImage
+import com.molidx.ui.tr
 import com.molidx.ui.PermissionGuide
 import com.molidx.ui.PersonaScreen
 import com.molidx.ui.ReviewScreen
@@ -122,74 +141,119 @@ class MainActivity : ComponentActivity() {
             androidx.compose.runtime.LaunchedEffect(Unit) { refresh() }
             androidx.compose.runtime.LaunchedEffect(ocrTick) { if (ocrTick > 0) tab = 0 }
 
-            MaterialTheme {
-                Scaffold(
-                    topBar = {
-                        Column(Modifier.background(JasmineMint).fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            Text("molidx · 茉莉花", color = JasmineGreen,
-                                style = MaterialTheme.typography.titleLarge)
-                            Text("桌宠陪聊 · 浮窗查词解题 · 全在浮窗内", color = Color(0xFF5B776A),
-                                style = MaterialTheme.typography.bodySmall)
-                            TabRow(selectedTabIndex = tab, containerColor = JasmineMint, contentColor = JasmineGreen) {
-                                listOf("解释", "人格", "对话", "卡片库", "复习", "设置").forEachIndexed { idx, title ->
-                                    Tab(selected = tab == idx, onClick = { tab = idx; refresh() },
-                                        text = { Text(title) })
+            val curSettings by container.settings.settings.collectAsStateWithLifecycle()
+            LaunchedEffect(curSettings.uiThemeColor) { applyUiTheme(curSettings.uiThemeColor) }
+            LaunchedEffect(curSettings.language) { AppLanguage = curSettings.language }
+            val bgImage = rememberBackgroundImage(curSettings.uiBackground)
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(
+                    baseDensity.density,
+                    baseDensity.fontScale * curSettings.uiFontScale.coerceIn(0.85f, 1.3f),
+                ),
+            ) {
+                MaterialTheme(typography = appTypography(curSettings.uiFontFamily)) {
+                    Box(Modifier.fillMaxSize()) {
+                        if (bgImage != null) {
+                            Image(
+                                bitmap = bgImage,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            Box(
+                                Modifier.fillMaxSize().background(
+                                    if (curSettings.darkMode) Brush.verticalGradient(
+                                        listOf(Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.72f)),
+                                    ) else Brush.verticalGradient(
+                                        listOf(Color.White.copy(alpha = 0.72f), Color.White.copy(alpha = 0.86f)),
+                                    ),
+                                ),
+                            )
+                        }
+                        Scaffold(
+                            containerColor = Color.Transparent,
+                            topBar = {
+                                Column(
+                                    Modifier.fillMaxWidth()
+                                        .background(JasmineMint.copy(alpha = if (bgImage != null) 0.84f else 1f))
+                                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                                ) {
+                                    Text(if (curSettings.language == "en") "molidx · Jasmine" else "molidx · 茉莉花",
+                                        color = JasmineGreen, fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.titleLarge)
+                                    Text(tr("桌宠陪聊 · 浮窗查词解题 · 全在浮窗内"), color = Color(0xFF5B776A),
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                            },
+                            bottomBar = {
+                                BottomNav(tab) { idx -> tab = idx; refresh() }
+                            },
+                        ) { pad ->
+                            Column(
+                                Modifier.fillMaxSize().padding(pad).padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .verticalScroll(rememberScrollState()),
+                            ) {
+                                if (tab == 0) {
+                                    PermissionGuide(
+                                        overlayGranted = JasmineOverlayService.hasPermission(this@MainActivity),
+                                        a11yGranted = MolidxAccessibilityService.isEnabled(this@MainActivity),
+                                        captureGranted = CaptureAuthorization.readyFlow.collectAsStateWithLifecycle().value,
+                                        apiKeySet = container.settings.hasApiKey.collectAsStateWithLifecycle().value,
+                                        onRequestOverlay = { requestOverlayPermission() },
+                                        onRequestA11y = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                                        onRequestCapture = { requestCapturePermission(autoStart = false) },
+                                        onToggleOverlay = {
+                                            if (overlayRunning) JasmineOverlayService.stop(this@MainActivity)
+                                            else JasmineOverlayService.start(this@MainActivity)
+                                        },
+                                        overlayRunning = overlayRunning,
+                                    )
+                                    Spacer(Modifier.height(14.dp))
+                                }
+                                when (tab) {
+                                    0 -> ExplainTab(
+                                        currentCard = currentCard,
+                                        ocrTerms = ocrTerms,
+                                        cards = cards,
+                                        onSave = { c -> lifecycleScope.launch { store.add(c); bus.setCurrentCard(c); refresh() } },
+                                        onUnsave = { c -> lifecycleScope.launch { store.deleteByTerm(c.term); refresh() } },
+                                        onAgain = { c -> bus.emit(AppBus.Event.ExplainRequest(c.term, null)) },
+                                        onQuery = { term -> bus.emit(AppBus.Event.ExplainRequest(term, null)) },
+                                        onShare = { c -> shareCard(c) },
+                                    )
+                                    1 -> ChatHistoryScreen(chatStore = container.chats, scope = lifecycleScope)
+                                    2 -> PersonaScreen(
+                                        personaStore = container.personas,
+                                        activePersonaId = curSettings.activePersonaId,
+                                        onSelect = { id -> container.settings.update { it.copy(activePersonaId = id) } },
+                                        scope = lifecycleScope,
+                                    )
+                                    3 -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        CardLibraryScreen(
+                                            cards = cards,
+                                            onOpen = { c -> bus.setCurrentCard(c); tab = 0 },
+                                            onDelete = { c -> lifecycleScope.launch { store.delete(c.id); refresh() } },
+                                        )
+                                        if (due.isNotEmpty()) {
+                                            Text(
+                                                tr("复习计划") + " (${due.size})",
+                                                color = JasmineGreen,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 18.sp,
+                                            )
+                                            ReviewScreen(due = due, onRate = { c, q ->
+                                                lifecycleScope.launch { coordinator.rate(c, q); refresh() }
+                                            })
+                                        }
+                                    }
+                                    4 -> SettingsScreen(
+                                        settingsStore = container.settings,
+                                        onApiKeyChange = { key -> container.settings.setApiKey(key) },
+                                        onOpenSystemSettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                                    )
                                 }
                             }
-                        }
-                    },
-                ) { pad ->
-                    Column(
-                        Modifier.fillMaxSize().padding(pad).padding(16.dp).verticalScroll(rememberScrollState()),
-                    ) {
-                        PermissionGuide(
-                            overlayGranted = JasmineOverlayService.hasPermission(this@MainActivity),
-                            a11yGranted = MolidxAccessibilityService.isEnabled(this@MainActivity),
-                            captureGranted = CaptureAuthorization.readyFlow.collectAsStateWithLifecycle().value,
-                            apiKeySet = container.settings.hasApiKey.collectAsStateWithLifecycle().value,
-                            onRequestOverlay = { requestOverlayPermission() },
-                            onRequestA11y = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                            onRequestCapture = { requestCapturePermission(autoStart = false) },
-                            onToggleOverlay = {
-                                if (overlayRunning) JasmineOverlayService.stop(this@MainActivity)
-                                else JasmineOverlayService.start(this@MainActivity)
-                            },
-                            overlayRunning = overlayRunning,
-                        )
-                        Spacer(Modifier.height(14.dp))
-
-                        val curSettings by container.settings.settings.collectAsStateWithLifecycle()
-                        when (tab) {
-                            0 -> ExplainTab(
-                                currentCard = currentCard,
-                                ocrTerms = ocrTerms,
-                                cards = cards,
-                                onSave = { c -> lifecycleScope.launch { store.add(c); bus.setCurrentCard(c); refresh() } },
-                                onUnsave = { c -> lifecycleScope.launch { store.deleteByTerm(c.term); refresh() } },
-                                onAgain = { c -> bus.emit(AppBus.Event.ExplainRequest(c.term, null)) },
-                                onQuery = { term -> bus.emit(AppBus.Event.ExplainRequest(term, null)) },
-                                onShare = { c -> shareCard(c) },
-                            )
-                            1 -> PersonaScreen(
-                                personaStore = container.personas,
-                                activePersonaId = curSettings.activePersonaId,
-                                onSelect = { id -> container.settings.update { it.copy(activePersonaId = id) } },
-                                scope = lifecycleScope,
-                            )
-                            2 -> ChatHistoryScreen(chatStore = container.chats, scope = lifecycleScope)
-                            3 -> CardLibraryScreen(
-                                cards = cards,
-                                onOpen = { c -> bus.setCurrentCard(c); tab = 0 },
-                                onDelete = { c -> lifecycleScope.launch { store.delete(c.id); refresh() } },
-                            )
-                            4 -> ReviewScreen(due = due, onRate = { c, q ->
-                                lifecycleScope.launch { coordinator.rate(c, q); refresh() }
-                            })
-                            5 -> SettingsScreen(
-                                settingsStore = container.settings,
-                                onApiKeyChange = { key -> container.settings.setApiKey(key) },
-                                onOpenSystemSettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                            )
                         }
                     }
                 }
@@ -286,6 +350,37 @@ private fun ExplainTab(
             ocrTerms.forEach { term ->
                 androidx.compose.material3.AssistChip(onClick = { onQuery(term) }, label = { Text(term) })
             }
+        }
+    }
+}
+
+@Composable
+private fun BottomNav(tab: Int, onSelect: (Int) -> Unit) {
+    val items = listOf(
+        "✎" to "解释",
+        "☏" to "对话",
+        "◉" to "人格",
+        "▤" to "卡片库",
+        "⚙" to "设置",
+    )
+    NavigationBar(
+        containerColor = JasmineMint.copy(alpha = 0.97f),
+        tonalElevation = 0.dp,
+    ) {
+        items.forEachIndexed { idx, (icon, title) ->
+            NavigationBarItem(
+                selected = tab == idx,
+                onClick = { onSelect(idx) },
+                icon = { Text(icon, fontSize = 17.sp) },
+                label = { Text(tr(title), fontSize = 10.sp, maxLines = 1) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = JasmineGreen,
+                    selectedTextColor = JasmineGreen,
+                    indicatorColor = JasmineGreen.copy(alpha = 0.14f),
+                    unselectedIconColor = Color(0xFF6B877A),
+                    unselectedTextColor = Color(0xFF6B877A),
+                ),
+            )
         }
     }
 }
