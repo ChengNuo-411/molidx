@@ -1,23 +1,35 @@
+import java.util.zip.ZipFile
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Optional, user-supplied Cubism SDK for Java Core; never fetched or redistributed here.
+val cubismCore = providers.gradleProperty("cubismCoreAar").orNull?.let { rootProject.file(it) }
+
 android {
     namespace = "com.molidx"
     compileSdk = 35
+    sourceSets.getByName("main") {
+        assets.srcDir(rootProject.file("art/Live2D/Runtime"))
+        java.srcDir(if (cubismCore == null) "src/portable/java" else "src/cubism/java")
+    }
 
     defaultConfig {
         applicationId = "com.molidx"
         minSdk = 26
         targetSdk = 35
-        versionCode = 28
-        versionName = "1.8.1"
+        versionCode = 30
+        versionName = "1.8.2-p0-fix1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("zh-rCN", "en")
         // 瘦身：真机几乎全是 arm64，仅保留 arm64-v8a + armeabi-v7a，剔除 x86/x86_64 的 ~21MB OCR so
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        ndk {
+            abiFilters += "arm64-v8a"
+            if (cubismCore == null) abiFilters += "armeabi-v7a"
+        }
     }
 
     buildTypes {
@@ -52,6 +64,15 @@ android {
 }
 
 dependencies {
+    if (cubismCore != null) {
+        require(cubismCore.isFile) { "cubismCoreAar must point to the licensed Android Core AAR" }
+        ZipFile(cubismCore).use { zip ->
+            require(zip.getEntry("jni/arm64-v8a/libLive2DCubismCoreJNI.so") != null) {
+                "cubismCoreAar is missing the ARM64 Cubism Core JNI library"
+            }
+        }
+        implementation(files(cubismCore))
+    }
     val composeBom = platform("androidx.compose:compose-bom:2024.10.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)

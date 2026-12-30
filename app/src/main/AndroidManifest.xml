@@ -15,6 +15,10 @@
     <!-- 手势与状态震感反馈 -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+    </queries>
+
     <application
         android:name=".MainApp"
         android:allowBackup="false"
