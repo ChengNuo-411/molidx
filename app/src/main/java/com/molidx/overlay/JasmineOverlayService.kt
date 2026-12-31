@@ -219,8 +219,9 @@ class JasmineOverlayService : Service() {
         personaRefresh?.cancel()
         personaRefresh = scope.launch {
             val id = settings.current().activePersonaId
-            activePersona = MainApp.container(this@JasmineOverlayService).personas.find(id)
-                ?: PresetPersonas.all.first()
+            val all = MainApp.container(this@JasmineOverlayService).personas.all()
+            activePersona = all.firstOrNull { it.id == id } ?: all.first()
+            pickerPersonas = all
             loadedPersonaId = id
         }
     }
@@ -587,8 +588,9 @@ class JasmineOverlayService : Service() {
         val partial = active?.let { chatStreams[it.id] }
         val persona = activePersona
         val profile = active?.selectedProfile(s.modelProfiles)
-        val context = remember(active?.messages, persona.systemPrompt, s.contextK, profile?.contextTokens) {
-            ChatContext(active?.messages.orEmpty(), persona.systemPrompt + CHAT_FORMAT_SUFFIX, s.contextK, profile?.contextTokens)
+        val context = remember(active?.messages, persona.systemPrompt, s.contextK, profile) {
+            ChatContext(active?.messages.orEmpty(), persona.systemPrompt + CHAT_FORMAT_SUFFIX,
+                s.contextK, profile?.contextTokens, profile?.allowFullContext == true)
         }
         val ordered = remember(chatSessions, s.chatSort, s.chatAscending) {
             sortedChats(chatSessions, s.chatSort, s.chatAscending)
@@ -740,9 +742,7 @@ class JasmineOverlayService : Service() {
 
     /** 浮窗内人格快速切换（DIY 编辑在 App 内完成） */
     private fun showPersonaPicker() {
-        scope.launch {
-            pickerPersonas = MainApp.container(this@JasmineOverlayService).personas.all()
-        }
+        refreshPersonaName()
         hidePersonaPicker()
         val dark = settings.current().darkMode
         val params = personaPickerParams

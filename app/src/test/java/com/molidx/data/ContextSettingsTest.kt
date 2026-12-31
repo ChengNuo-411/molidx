@@ -34,6 +34,30 @@ class ContextSettingsTest {
         assertFalse(encrypted.containsKey("contextK"))
     }
 
+    @Test fun fullContextRequiresPerProfileConsentAndDoesNotTransferToCopies() {
+        val store = open()
+        assertTrue(store.addModelProfile(profile.copy(contextTokens = 32768), "fixture-key-one"))
+        val a = store.current().modelProfiles.single()
+        assertFalse(a.allowFullContext)
+        assertFalse(store.setFullContext("missing", true))
+        assertTrue(store.setFullContext(a.id, true))
+        val allowed = open().current().modelProfiles.single()
+        assertEquals(a.copy(allowFullContext = true), allowed)
+        assertTrue(store.addModelProfile(allowed, "fixture-key-two"))
+        val b = store.current().modelProfiles.last()
+        assertFalse(b.allowFullContext)
+        assertTrue(store.refreshContextLimit(a.id, mapOf("chat" to 65536)))
+        assertTrue(open().current().modelProfiles.first().allowFullContext)
+        assertTrue(store.refreshContextLimit(b.id, emptyMap()))
+        assertFalse(store.setFullContext(b.id, true))
+        assertTrue(store.setFullContext(a.id, false))
+        val reopened = open()
+        assertTrue(reopened.current().modelProfiles.none { it.allowFullContext })
+        assertEquals(a.id, reopened.current().defaultProfileId)
+        assertEquals("fixture-key-one", reopened.profileKey(a.id))
+        assertEquals("fixture-key-two", reopened.profileKey(b.id))
+    }
+
     @Test fun invalidPreferencesDoNotDiscardOtherSettings() {
         ordinary.putAll(mapOf("domain" to "test", "contextK" to "1M", "chatSort" to "bad", "chatAscending" to 1))
         val settings = open().current()

@@ -174,6 +174,17 @@ class SettingsStore internal constructor(
     }
 
     @Synchronized
+    fun setFullContext(id: String, enabled: Boolean): Boolean {
+        val old = current()
+        val profile = old.modelProfiles.firstOrNull { it.id == id } ?: return false
+        if (enabled && profile.contextTokens == null) return false
+        if (profile.allowFullContext == enabled) return true
+        return commitProfiles(old.copy(modelProfiles = old.modelProfiles.map {
+            if (it.id == id) it.copy(allowFullContext = enabled) else it
+        }))
+    }
+
+    @Synchronized
     fun setDefaultProfile(id: String): Boolean {
         val old = current()
         if (old.modelProfiles.none { it.id == id }) return false

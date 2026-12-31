@@ -14,12 +14,39 @@ class ChatContextTest {
         assertEquals(256 * 1024, usage(256, null).limit)
         assertEquals(1_048_576, usage(Int.MAX_VALUE, null).limit)
         assertEquals(16 * 1024, usage(16, 1_000_000).limit)
-        assertEquals(12_123, usage(256, 12_123).limit)
+        assertEquals(6061, usage(256, 12_123).limit)
         assertEquals(2048, usage(16, null).reserve)
-        assertEquals(256, usage(256, 1024).reserve)
+        assertEquals(128, usage(256, 1024).reserve)
         assertEquals("1M", formatTokens(1_048_576))
         assertEquals("16K", formatTokens(16_384))
         assertEquals("16000", formatTokens(16_000))
+    }
+
+    @Test fun protectionUsesHalfTheModelNotHalfTheSetting() {
+        fun limit(k: Int, maximum: Int?, full: Boolean = false) =
+            ChatContext(emptyList(), "", k, maximum, full).usage("").limit
+        assertEquals(524288, limit(1024, 1048576))
+        assertEquals(1048576, limit(1024, 1048576, true))
+        assertEquals(262144, limit(256, 1048576))
+        assertEquals(262144, limit(256, 1048576, true))
+        assertEquals(65536, limit(256, 131072))
+        assertEquals(131072, limit(256, 131072, true))
+        assertEquals(16384, limit(16, null, true))
+        assertEquals(8192, limit(16, 16385))
+        assertTrue(ChatContext(emptyList(), "", 16, 1).usage("x").tooLong)
+    }
+
+    @Test fun changingGuardRecomputesHistoryAndDraftWithoutDeletingMessages() {
+        val long = "x".repeat(32000)
+        val history = listOf(user(long), reply("ok"))
+        val safe = ChatContext(history, "", 256, 16384)
+        val full = ChatContext(history, "", 256, 16384, true)
+        assertTrue(safe.usage(long).tooLong)
+        assertThrows(IllegalArgumentException::class.java) { safe.request(long) }
+        assertFalse(full.usage(long).tooLong)
+        assertEquals(1, safe.request("next").size)
+        assertEquals(3, full.request("next").size)
+        assertEquals(2, history.size)
     }
 
     @Test fun estimatesCodePointsNotUtf16AndIncludesPersonaFormatAndDraft() {

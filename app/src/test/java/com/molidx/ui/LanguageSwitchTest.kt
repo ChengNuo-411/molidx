@@ -4,12 +4,31 @@ import com.molidx.data.ChatSession
 import com.molidx.data.Persona
 import com.molidx.data.PresetPersonas
 import com.molidx.shared.ApiProtocol
+import com.molidx.shared.ContextWindow
 import com.molidx.shared.Prompts
 import com.molidx.shared.ProviderPresets
 import org.junit.Assert.*
 import org.junit.Test
 
 class LanguageSwitchTest {
+    @Test fun editedNamesAndEffectiveWindowAreShownInBothLanguages() {
+        val previous = AppLanguage
+        try {
+            val edited = PresetPersonas.all.first().copy(name = "我的茉莉")
+            val safe = ContextWindow(1024, 1048576)
+            val full = ContextWindow(1024, 1048576, true)
+            for (language in listOf("zh", "en")) {
+                AppLanguage = language
+                assertEquals(edited.name, edited.displayName())
+                assertTrue(safe.description().contains("512K"))
+                assertTrue(safe.description().contains("1M"))
+                assertFalse(full.description().contains("512K"))
+                assertTrue(full.description().contains("50%"))
+                assertFalse(ContextWindow(256, null).description().contains("50%"))
+            }
+        } finally { AppLanguage = previous }
+    }
+
     @Test fun skinLabelsAndOptionalParameterWarningsRespectLanguageAndKeepCustomNames() {
         val previous = AppLanguage
         try {

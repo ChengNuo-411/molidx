@@ -73,11 +73,14 @@ class ChatRouteTest {
             assertEquals(listOf("server-only"), models.models)
             val chosen = b.copy(apiBase = base, model = models.models.single())
             val route = requireNotNull(resolveChatRoute(s.copy(modelProfiles = listOf(a, chosen)), chat, event))
-            val source = listOf(ChatMessage(role = "user", content = "old".repeat(32000)),
+            val source = listOf(ChatMessage(role = "user", content = "old".repeat(11000)),
                 ChatMessage(role = "assistant", content = "orphan-if-split")) +
                 (1..15).flatMap { listOf(ChatMessage(role = "user", content = "user-$it"),
                     ChatMessage(role = "assistant", content = "reply-$it")) }
             val budget = ChatContext(source, "persona", 256, 16 * 1024)
+            // The first turn fits the full provider window but not the default 50% cap.
+            assertEquals(0, ChatContext(source, "persona", 256, 16 * 1024, true).usage("hello").omitted)
+            assertEquals(8192, budget.usage("hello").limit)
             assertEquals(2, budget.usage("hello").omitted)
             val result = ChatClient.chat("local-fixture", route.profile.model, "persona", budget.request("hello"),
                 apiBase = route.profile.apiBase, protocol = ApiProtocol.fromId(route.profile.apiProtocol),

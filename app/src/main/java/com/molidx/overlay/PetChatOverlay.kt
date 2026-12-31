@@ -65,6 +65,8 @@ import com.molidx.data.chatTitle
 import com.molidx.data.hasPlaceholderTitle
 import com.molidx.data.userMessageTime
 import com.molidx.shared.ContextUsage
+import com.molidx.shared.ContextWindow
+import com.molidx.ui.description
 import com.molidx.shared.Prompts
 import com.molidx.shared.formatTokens
 import com.molidx.ui.ChatSortControls
@@ -150,9 +152,8 @@ fun PetChatPanel(
     var picker by remember(activeSessionId) { mutableStateOf<ChatPicker?>(null) }
     val draft = input.trim()
     val estimate = remember(usage, draft) { usage(draft) }
-    val configuredLimit = contextK * 1024
-    val modelLimit = selectedProfile?.contextTokens
-    val limited = modelLimit != null && modelLimit < configuredLimit
+    val modelLimit = estimate.window.provider
+    val limited = estimate.window.reduced || estimate.window.unlocked
     val canSend = ready && draft.isNotEmpty() && !estimate.tooLong && !busy && picker == null && !showHistory
     // 键盘可能在重组前触发发送；只提交与用量估算相同的草稿。
     val submit = { if (canSend && input.trim() == draft && onSend(draft)) input = "" }
@@ -349,7 +350,7 @@ fun PetChatPanel(
                 }
             }
             if (activeSessionId != null) {
-                ChatUsageBar(estimate, configuredLimit, modelLimit, accent, sub, warning) { picker = ChatPicker.USAGE }
+                ChatUsageBar(estimate, accent, sub, warning) { picker = ChatPicker.USAGE }
             }
 
             // ---------- 表情包面板 ----------
@@ -468,7 +469,7 @@ fun PetChatPanel(
                 Spacer(Modifier.height(6.dp))
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (panel == ChatPicker.USAGE) {
-                        item { ChatUsageDetails(estimate, configuredLimit, modelLimit, ink, sub, warning) }
+                        item { ChatUsageDetails(estimate, ink, sub, warning) }
                         return@LazyColumn
                     }
                     val model = panel == ChatPicker.MODEL
@@ -493,15 +494,9 @@ fun PetChatPanel(
                             ) {
                                 Text((if (picked) "✓ " else "") + profile.name, color = ink, fontSize = 13.sp)
                                 Text(profile.model, color = sub, fontSize = 11.sp)
-                                val limit = profile.contextTokens
-                                val below = limit != null && limit < configuredLimit
-                                val size = limit?.let(::formatTokens) ?: bi("未知", "Unknown")
-                                val setting = formatTokens(configuredLimit)
-                                Text(
-                                    if (below) bi("⚠ 模型上限 $size，低于设置的 $setting", "⚠ Model limit $size is below your $setting setting")
-                                    else bi("上下文上限：$size", "Context limit: $size"),
-                                    color = if (below) warning else sub, fontSize = 11.sp,
-                                )
+                                val window = ContextWindow(contextK, profile.contextTokens, profile.allowFullContext)
+                                Text(window.description(), fontSize = 11.sp,
+                                    color = if (window.reduced || window.unlocked) warning else sub)
                             }
                         }
                     } else {

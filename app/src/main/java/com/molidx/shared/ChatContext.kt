@@ -9,14 +9,26 @@ fun formatTokens(tokens: Int): String = when {
     else -> tokens.toString()
 }
 
+/** The configured minimum never inflates a smaller model budget. Round odd limits down. */
+class ContextWindow(contextK: Int, modelTokens: Int?, allowFull: Boolean = false) {
+    val configured = contextK.coerceIn(16, 1024) * 1024
+    val provider = modelTokens?.takeIf { it > 0 }
+    val unlocked = provider != null && allowFull
+    val ceiling = provider?.let { if (unlocked) it else it / 2 }
+    val limit = minOf(configured, ceiling ?: configured)
+    val reduced = limit < configured
+}
+
 data class ContextUsage(
     val used: Int,    // input after dropping old turns, excluding the reply allowance
     val total: Int,   // full history + prompt + draft before trimming
-    val limit: Int,
+    val window: ContextWindow,
     val reserve: Int,
     val omitted: Int, // messages, not turns
     val tooLong: Boolean,
-)
+) {
+    val limit: Int get() = window.limit
+}
 
 internal const val CHAT_FORMAT_SUFFIX = "\n\n排版要求：数学公式统一用 $$...$$ 包裹（行内公式也用 $$...$$），不要输出 Markdown 代码块、** 加粗、ASCII 字符画或 \\begin / \\end 环境。"
 
@@ -49,8 +61,10 @@ internal class ChatContext(
     systemPrompt: String,
     contextK: Int,
     modelTokens: Int?,
+    allowFull: Boolean = false,
 ) {
-    private val limit = minOf(contextK.coerceIn(16, 1024) * 1024, modelTokens?.takeIf { it > 0 } ?: Int.MAX_VALUE)
+    private val window = ContextWindow(contextK, modelTokens, allowFull)
+    private val limit = window.limit
     private val reserve = minOf(2048, limit / 4)
     private val fixed = 4L + if (systemPrompt.isBlank()) 0L else cost(systemPrompt)
     private val suffix = LongArray(messages.size + 1)
@@ -79,7 +93,7 @@ internal class ChatContext(
         return ContextUsage(
             used = (mandatory + suffix[omitted]).bounded(),
             total = (mandatory + suffix[0]).bounded(),
-            limit = limit, reserve = reserve, omitted = omitted, tooLong = remaining < 0,
+            window = window, reserve = reserve, omitted = omitted, tooLong = remaining < 0,
         )
     }
 

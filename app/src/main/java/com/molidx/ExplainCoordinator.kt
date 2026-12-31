@@ -163,7 +163,7 @@ class ExplainCoordinator(
             val persona = personas.find(event.personaId ?: s.activePersonaId) ?: personas.all().first()
             val system = persona.systemPrompt + CHAT_FORMAT_SUFFIX
             // Use the same budget as the composer, including the selected model and the exact prompt.
-            val context = ChatContext(session.messages, system, event.contextK ?: s.contextK, profile.contextTokens)
+            val context = ChatContext(session.messages, system, event.contextK ?: s.contextK, profile.contextTokens, profile.allowFullContext)
             val usage = context.usage(text)
             if (usage.tooLong) return@withLock fail(bi(
                 "当前输入和人格提示已超过可用上下文，请缩短输入或调整配置。",

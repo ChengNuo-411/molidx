@@ -19,6 +19,7 @@ data class ModelProfile(
     val visionModel: String,
     /** 只对应此配置的对话模型，单位为 token；服务商未明确给出时保持未知。 */
     val contextTokens: Int? = null,
+    val allowFullContext: Boolean = false,
 )
 
 internal object ModelProfiles {
@@ -38,6 +39,7 @@ internal object ModelProfiles {
             providerId = profile.providerId.trim(), apiBase = profile.apiBase.trim(),
             model = profile.model.trim(), visionModel = profile.visionModel.trim(),
             contextTokens = profile.contextTokens?.takeIf { it > 0 },
+            allowFullContext = false, // Reusing a connection must not copy the original consent.
         )
     }
 
@@ -53,6 +55,7 @@ internal object ModelProfiles {
                 put("model", p.model)
                 put("visionModel", p.visionModel)
                 p.contextTokens?.takeIf { it > 0 }?.let { put("contextTokens", it) }
+                if (p.allowFullContext) put("allowFullContext", true)
             })
         }
         return JSONObject().put("profiles", profiles).put("defaultProfileId", settings.defaultProfileId).toString()
@@ -68,6 +71,7 @@ internal object ModelProfiles {
                 apiProtocol = p.getString("apiProtocol"), apiBase = p.getString("apiBase"),
                 model = p.getString("model"), visionModel = p.getString("visionModel"),
                 contextTokens = (p.opt("contextTokens") as? Int)?.takeIf { it > 0 },
+                allowFullContext = p.opt("allowFullContext") == true,
             )
         }
         require(entries.all { it.id.isNotBlank() } && entries.distinctBy { it.id }.size == entries.size)

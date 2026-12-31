@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.molidx.shared.ContextUsage
 import com.molidx.shared.formatTokens
 import com.molidx.ui.bi
+import com.molidx.ui.description
 
 // used 是截去较早消息后的输入估算，不包含回复预留；分母为本次实际生效的上限。
 private fun ContextUsage.summary(): String {
@@ -34,8 +35,6 @@ private fun ContextUsage.summary(): String {
 @Composable
 internal fun ChatUsageBar(
     usage: ContextUsage,
-    configuredLimit: Int,
-    modelLimit: Int?,
     accent: Color,
     sub: Color,
     warning: Color,
@@ -45,10 +44,8 @@ internal fun ChatUsageBar(
     val notice = when {
         usage.tooLong -> bi("当前输入过长，请缩短后发送", "Message too long. Shorten it to send.")
         n > 0 -> bi("已略过 $n 条历史消息", "Earlier messages omitted: $n")
-        modelLimit != null && modelLimit < configuredLimit -> {
-            val configured = formatTokens(configuredLimit)
-            bi("模型上限低于设置的 $configured", "Model limit below your $configured setting")
-        }
+        usage.window.unlocked -> bi("已突破 50% 保护", "50% context guard off")
+        usage.window.reduced -> bi("50% 保护生效，低于全局设置", "50% cap applies, below setting")
         else -> null
     }
     Column(
@@ -74,13 +71,11 @@ internal fun ChatUsageBar(
 @Composable
 internal fun ChatUsageDetails(
     usage: ContextUsage,
-    configuredLimit: Int,
-    modelLimit: Int?,
     ink: Color,
     sub: Color,
     warning: Color,
 ) {
-    val configured = formatTokens(configuredLimit)
+    val configured = formatTokens(usage.window.configured)
     val reserve = formatTokens(usage.reserve)
     val total = formatTokens(usage.total)
     val n = usage.omitted
@@ -96,22 +91,8 @@ internal fun ChatUsageDetails(
             )
         }
         Text(bi("设置上限：$configured", "Configured limit: $configured"), color = sub, fontSize = 12.sp)
-        if (modelLimit == null) {
-            Text(
-                bi("模型上限未知，按设置值估算，实际可用容量可能更小。",
-                    "Model limit unknown. Estimates use your setting; actual capacity may be lower."),
-                color = sub, fontSize = 12.sp,
-            )
-        } else {
-            val limit = formatTokens(modelLimit)
-            val below = modelLimit < configuredLimit
-            Text(
-                if (below) bi("⚠ 模型上限 $limit 低于设置，已按 $limit 计算。",
-                    "⚠ The model limit of $limit is lower than your setting, so $limit applies.")
-                else bi("模型上限：$limit", "Model limit: $limit"),
-                color = if (below) warning else sub, fontSize = 12.sp,
-            )
-        }
+        Text(usage.window.description(), fontSize = 12.sp,
+            color = if (usage.window.reduced || usage.window.unlocked) warning else sub)
         Text(bi("回复预留：$reserve tokens", "Reserved for reply: $reserve tokens"), color = sub, fontSize = 12.sp)
         Text(bi("含全部历史约需 $total tokens", "With full history: ≈$total tokens"), color = sub, fontSize = 12.sp)
         if (n > 0) {

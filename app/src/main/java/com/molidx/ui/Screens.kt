@@ -330,7 +330,7 @@ private fun ModelSummary(settings: Settings) {
     val context = formatTokens(settings.contextK * 1024)
     Text(bi("全局对话上下文 · $context", "Global chat context · $context"),
         fontSize = 12.sp, color = Color(0xFF5B776A))
-    if (profile != null) ModelContextLabel(settings.contextK, profile.contextTokens)
+    if (profile != null) ModelContextLabel(settings.contextK, profile.contextTokens, allowFull = profile.allowFullContext)
 }
 
 private fun newProfile(providerId: String? = null): ModelProfile {
@@ -389,7 +389,8 @@ private fun ModelSettingsPage(settingsStore: SettingsStore, settings: Settings, 
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(profile.displayName, fontWeight = FontWeight.SemiBold, color = Color(0xFF1B3A2F))
-                ModelContextLabel(settings.contextK, profile.contextTokens)
+                ModelContextLabel(settings.contextK, profile.contextTokens, allowFull = profile.allowFullContext)
+                ContextOverride(profile, settings.contextK) { failed = !settingsStore.setFullContext(profile.id, it) }
                 Text(tr("解题视觉模型") + " · " + profile.visionModel.ifBlank { tr("同对话模型") },
                     fontSize = 12.sp, color = Color(0xFF5B776A))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -419,7 +420,7 @@ private fun ModelSettingsPage(settingsStore: SettingsStore, settings: Settings, 
                     if (profile.id == settings.defaultProfileId) {
                         Text(if (next == null) tr("删除后将没有可用的模型配置。")
                             else tr("新的默认配置") + " · " + next.displayName)
-                        if (next != null) ModelContextLabel(settings.contextK, next.contextTokens)
+                        if (next != null) ModelContextLabel(settings.contextK, next.contextTokens, allowFull = next.allowFullContext)
                     }
                 }
             },
@@ -440,7 +441,7 @@ private fun ModelProfileEditor(settingsStore: SettingsStore, start: ModelProfile
     val contextK = settings.contextK
     val reuse = start.id.isNotEmpty()
     var draft by remember {
-        mutableStateOf(start.copy(id = "", name = "", model = "", visionModel = "", contextTokens = null))
+        mutableStateOf(start.copy(id = "", name = "", model = "", visionModel = "", contextTokens = null, allowFullContext = false))
     }
     var keyInput by remember { mutableStateOf("") }
     var fetched by remember { mutableStateOf<LlmClient.ModelsResult.Ok?>(null) }
@@ -515,7 +516,9 @@ private fun ModelProfileEditor(settingsStore: SettingsStore, start: ModelProfile
     if (reuse) {
         SectionTitle(tr("复用连接"))
         Text(start.displayName, fontWeight = FontWeight.SemiBold)
-        ModelContextLabel(contextK, settings.modelProfiles.firstOrNull { it.id == start.id }?.contextTokens)
+        settings.modelProfiles.firstOrNull { it.id == start.id }?.let {
+            ModelContextLabel(contextK, it.contextTokens, allowFull = it.allowFullContext)
+        }
         Text(tr("沿用此配置的服务商、协议、地址和密钥。请重新获取并选择模型。"),
             color = Color(0xFF5B776A), fontSize = 12.sp)
         Text(when (refreshed) {
