@@ -14,6 +14,7 @@ android {
     compileSdk = 35
     sourceSets.getByName("main") {
         assets.srcDir(rootProject.file("art/Live2D/Runtime"))
+        assets.srcDir(rootProject.file("art/Jasmine/Runtime"))
         java.srcDir(if (cubismCore == null) "src/portable/java" else "src/cubism/java")
     }
 
@@ -21,8 +22,8 @@ android {
         applicationId = "com.molidx"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "1.8.2-p0-fix1"
+        versionCode = 32
+        versionName = "1.8.3-jasmine-preview2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("zh-rCN", "en")
         // 瘦身：真机几乎全是 arm64，仅保留 arm64-v8a + armeabi-v7a，剔除 x86/x86_64 的 ~21MB OCR so

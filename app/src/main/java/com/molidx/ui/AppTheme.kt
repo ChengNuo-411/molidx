@@ -13,9 +13,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
+import com.molidx.data.ThemeDefaults
 
 /** 全局可换肤的主色板：由「设置 → 界面设置 → 颜色设置」实时更新 */
-var JasmineGreen by mutableStateOf(Color(0xFF2F8F6A))
+var JasmineGreen by mutableStateOf(Color(ThemeDefaults.JASMINE_GREEN))
 var JasmineMint by mutableStateOf(Color(0xFFE6FAF1))
 var JasmineOutline by mutableStateOf(Color(0xFF8FD2B7))
 var JasmineGold by mutableStateOf(Color(0xFFF8D86C))
@@ -63,6 +64,14 @@ private val EN = mapOf(
     "解题视觉模型（留空则使用上面的模型）" to "Vision model (blank = use above)",
     "思考强度" to "Reasoning effort", "保存模型配置" to "Save model config",
     "框选截图方式" to "Capture mode", "交互说明" to "Gestures",
+    "框选截图、磁吸选区与划词自动解释" to "Capture, text snapping and automatic lookup",
+    "划词自动解释" to "Look up selected text automatically",
+    "需开启无障碍取词和浮窗。选中短词后会自动发送给当前模型服务商。若微信、QQ 未提供选区或文字在图片中，请双击茉莉花框选查词。" to
+        "Requires Accessibility and the overlay. Short selections are sent to your model provider. For images or inaccessible selections in WeChat or QQ, double-tap the flower and crop the text instead.",
+    "开启划词自动解释？" to "Enable automatic lookup?",
+    "开启后，在其他应用中选中的短文本（最多 30 字）会自动发送给你配置的模型服务商，可能包含私人信息并消耗额度。仅想手动查词时请保持关闭。" to
+        "Short selections (up to 30 characters) in other apps will be sent automatically to your configured model provider. This may include private data and incur charges. Leave this off for manual lookup only.",
+    "确认开启" to "Enable", "取消" to "Cancel",
     "浮窗透明度" to "Overlay opacity", "颜色设置" to "Color", "字体大小与粗细" to "Font size & weight",
     "字体选择" to "Font family", "修改语言" to "Language", "背景设置" to "Background",
     "夜间深色模式" to "Dark mode", "一键分享释义卡" to "Share cards",
@@ -123,7 +132,7 @@ fun OverlayTypography(
 
 /** 常用外观色预设（ARGB） */
 val ThemePresets: List<Pair<String, Int>> = listOf(
-    "默认颜色" to 0xFF2F8F6A.toInt(),
+    "默认颜色" to ThemeDefaults.JASMINE_GREEN,
     "聪明蓝" to 0xFF1565C0.toInt(),
     "基佬紫" to 0xFF6A1B9A.toInt(),
     "春风绿" to 0xFF2E7D32.toInt(),

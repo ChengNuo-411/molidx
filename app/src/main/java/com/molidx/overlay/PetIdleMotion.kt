@@ -78,5 +78,7 @@ class PetIdleController {
     fun stop() {
         job?.cancel()
         job = null
+        _motion.value = PetMotion.IDLE
+        noticed.tryReceive() // A previous interaction must not interrupt the next humming clip.
     }
 }

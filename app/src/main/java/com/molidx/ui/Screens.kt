@@ -224,7 +224,7 @@ fun SettingsScreen(
             CategoryCard("🎨", tr("界面设置"), tr("颜色、字体、语言、背景、深色模式")) { page = "interface" }
             CategoryCard("✨", tr("浮窗设置"), tr("小茉莉外观、字体、透明度、大小、背景")) { page = "overlay" }
             CategoryCard("🧠", tr("模型选择"), tr("服务商、协议、API Key、模型与思考强度")) { page = "models" }
-            CategoryCard("✂", tr("截图方式"), tr("两点 / 三点截图与磁吸选区")) { page = "capture" }
+            CategoryCard("✂", tr("截图方式"), tr("框选截图、磁吸选区与划词自动解释")) { page = "capture" }
             CategoryCard("🐾", "桌宠皮肤库", "内置皮肤、自制 Live2D 模型和导入管理") { page = "skins" }
             CategoryCard("ℹ️", tr("关于"), tr("版本、交互说明、权限与诊断")) { page = "about" }
             Text("当前服务商：${ProviderPresets.find(settings.providerId).name} · 模型：${settings.model}",
@@ -500,6 +500,8 @@ private fun ModelSettingsPage(
 @Composable
 private fun CaptureSettingsPage(settingsStore: SettingsStore) {
     val settings by settingsStore.settings.collectAsStateWithLifecycle()
+    var confirmLookup by remember { mutableStateOf(false) }
+    val autoLookup = settings.selectionEnabled && settings.autoPopupOnSelection
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionTitle(tr("框选截图方式"))
         ChipRow(
@@ -519,10 +521,32 @@ private fun CaptureSettingsPage(settingsStore: SettingsStore) {
             "选区靠近文字行、评论气泡或明显文字边界时，边框会自动吸附并完整包住文字，不会把字词从中间切断。手动拖动或缩放后磁吸解除，再次靠近文字边界时恢复。",
             fontSize = 12.sp, color = Color(0xFF5B776A),
         )
+        SwitchRow(tr("划词自动解释"), autoLookup) {
+            if (autoLookup) settingsStore.update { it.copy(autoPopupOnSelection = false) }
+            else confirmLookup = true
+        }
+        Text(
+            tr("需开启无障碍取词和浮窗。选中短词后会自动发送给当前模型服务商。若微信、QQ 未提供选区或文字在图片中，请双击茉莉花框选查词。"),
+            fontSize = 12.sp, color = Color(0xFF5B776A),
+        )
         SectionTitle(tr("交互说明"))
         Text(
             "单击茉莉花 → 小茉莉桌宠对话；双击 → 截屏框选查词 / 解题；长按 → 进入隐身模式。隐身模式为锁定态：单击、双击无效，只有长按才能退出。",
             fontSize = 12.sp, color = Color(0xFF5B776A),
+        )
+    }
+    if (confirmLookup) {
+        AlertDialog(
+            onDismissRequest = { confirmLookup = false },
+            title = { Text(tr("开启划词自动解释？")) },
+            text = { Text(tr("开启后，在其他应用中选中的短文本（最多 30 字）会自动发送给你配置的模型服务商，可能包含私人信息并消耗额度。仅想手动查词时请保持关闭。")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    settingsStore.update { it.copy(selectionEnabled = true, autoPopupOnSelection = true) }
+                    confirmLookup = false
+                }) { Text(tr("确认开启")) }
+            },
+            dismissButton = { TextButton(onClick = { confirmLookup = false }) { Text(tr("取消")) } },
         )
     }
 }
@@ -817,6 +841,7 @@ private fun SkinLibraryPage(library: SkinLibrary, store: SkinLibraryStore) {
                         Text(
                             when {
                                 unavailable -> "已保留；此轻量版需要官方 Cubism Core 才能运行"
+                                entry.id == SkinLibrary.BUILTIN_JASMINE && !CubismBackend.available -> "内置皮肤 · 网格渲染"
                                 entry.isBuiltin -> "内置皮肤"
                                 else -> "自制 Live2D · ${entry.sizeBytes / 1024} KiB"
                             },
@@ -839,7 +864,10 @@ private fun SkinLibraryPage(library: SkinLibrary, store: SkinLibraryStore) {
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("删除皮肤？") },
-            text = { Text("将删除应用保存的「${store.displayName(entry)}」副本。当前皮肤会先切回经典小茉莉。") },
+            text = {
+                val fallback = if (library.currentSkinId == entry.id) "将切回「${SkinLibrary.JASMINE_NAME}」。" else ""
+                Text("将删除应用保存的「${store.displayName(entry)}」副本。$fallback")
+            },
             confirmButton = { TextButton(onClick = { store.remove(entry.id); deleting = null }) { Text("删除") } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
         )

@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
@@ -132,9 +133,8 @@ class JasmineOverlayService : Service() {
     private val personaNames = mutableStateListOf<String>()
     private val personaIds = mutableStateListOf<String>()
     private val resultTitle = mutableStateOf("")
-    private val resultBody = mutableStateOf("")
+    private val resultBody = mutableStateOf(OverlayResult(""))
     private val resultDark = mutableStateOf(false)
-    private val resultSolve = mutableStateOf(false)
     private val wordCandidates = mutableStateListOf<String>()
     private val wordFullText = mutableStateOf("")
     private val chatSessions = mutableStateListOf<ChatSession>()
@@ -216,10 +216,10 @@ class JasmineOverlayService : Service() {
                     }
                     is AppBus.Event.PetReply -> {
                         chatBusy.value = event.text == LOADING_TEXT
-                        if (event.text == LOADING_TEXT) {
-                            chatStreaming.value = ""
-                        } else {
-                            chatStreaming.value = ""
+                        chatStreaming.value = ""
+                        if (!event.ok || chatBusy.value) jasmineView.say("")
+                        else jasmineView.reply(event.text)
+                        if (!chatBusy.value) {
                             reloadChatMessages()
                             if (event.ok) Haptics.done(this@JasmineOverlayService)
                             if (state != JasmineState.PET_CHAT) showResult("茉莉", event.text)
@@ -227,6 +227,7 @@ class JasmineOverlayService : Service() {
                     }
                     is AppBus.Event.PetDelta -> {
                         chatStreaming.value = event.text
+                        jasmineView.reply(event.text)
                     }
                     is AppBus.Event.RegionCaptured -> {
                         // 以事件携带的图片为准，避免连续框选时静态字段被下一次截图覆盖
@@ -237,7 +238,11 @@ class JasmineOverlayService : Service() {
                     is AppBus.Event.DropletChosen -> {
                         hideDroplets()
                         hideWordCandidates()
-                        showResult("茉莉", if (event.mode == DropletMode.SOLVE) "正在看图解题…" else "正在识别选区文字…")
+                        if (event.mode == DropletMode.SOLVE) {
+                            showResult("茉莉", "正在看图解题…", ResultMode.SOLVING)
+                        } else {
+                            showResult("茉莉", "正在识别选区文字…")
+                        }
                     }
                     is AppBus.Event.WordCandidates -> {
                         wordCandidates.clear()
@@ -248,7 +253,7 @@ class JasmineOverlayService : Service() {
                     is AppBus.Event.SolveResult -> {
                         if (event.ok) Haptics.done(this@JasmineOverlayService)
                         else Haptics.error(this@JasmineOverlayService)
-                        showResult("解题结果", event.text, solve = event.ok)
+                        showResult("解题结果", event.text, if (event.ok) ResultMode.SOLVED else ResultMode.PLAIN)
                     }
                     is AppBus.Event.ExplainResult -> {
                         if (event.ok && event.message.startsWith("已生成：")) {
@@ -262,8 +267,8 @@ class JasmineOverlayService : Service() {
                     }
                     is AppBus.Event.SolveProgress -> {
                         // 流式增量：先以纯文本实时显示已生成内容，最终 SolveResult 再用公式渲染
-                        if (resultView != null && resultBody.value != event.text) {
-                            resultBody.value = event.text
+                        if (resultView != null && resultBody.value.mode == ResultMode.SOLVING) {
+                            resultBody.value = OverlayResult(event.text, ResultMode.SOLVING)
                         }
                     }
                     is AppBus.Event.CaptureCancelled -> {
@@ -536,8 +541,13 @@ class JasmineOverlayService : Service() {
             overlayFontScale = settings.current().overlayFontScale,
             overlayFontFamily = settings.current().overlayFontFamily,
             overlayFontWeight = settings.current().overlayFontWeight,
+            onCopyMessage = { text ->
+                Haptics.tap(this@JasmineOverlayService)
+                copyPlainText(text, "聊天消息")
+            },
             onSend = { text ->
                 petIdle.notice()
+                jasmineView.say("")
                 // 立即把用户消息放进对话流并进入「正在想」状态，不等模型返回
                 chatMessages.add(
                     ChatMessage(
@@ -706,14 +716,13 @@ class JasmineOverlayService : Service() {
     }
 
     @SuppressLint("InflateParams")
-    private fun showResult(title: String, body: String, solve: Boolean = false) {
+    private fun showResult(title: String, body: String, mode: ResultMode = ResultMode.PLAIN) {
         hideDroplets()
         hideWordCandidates()
         hideChat()
         jasmineView.visibility = View.VISIBLE
         resultTitle.value = title
-        resultBody.value = body
-        resultSolve.value = solve
+        resultBody.value = OverlayResult(body, mode)
         resultDark.value = settings.current().darkMode
         val view = resultView ?: createOverlayComposeView().also { resultView = it }
         view.setContent { OverlaySelectionToolbar { resultContentFull() } }
@@ -747,6 +756,7 @@ class JasmineOverlayService : Service() {
         val s = settings.current()
         OverlayTypography(s.overlayFontScale, s.overlayFontFamily, s.overlayFontWeight) {
         val dark = resultDark.value
+        val result = resultBody.value
         val glassTop = if (dark) ComposeColor(0xE61D3028) else ComposeColor(0xEBFFFFFF)
         val glassBottom = if (dark) ComposeColor(0xD114221C) else ComposeColor(0xD9F3FAF6)
         val borderColor = if (dark) ComposeColor(0x33FFFFFF) else ComposeColor(0xB8FFFFFF)
@@ -780,18 +790,11 @@ class JasmineOverlayService : Service() {
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                     )
-                    Box(
-                        Modifier.clip(RoundedCornerShape(12.dp))
-                            .background(if (dark) ComposeColor(0x22FFFFFF) else ComposeColor(0x12000000))
-                            .clickable {
-                                Haptics.tap(this@JasmineOverlayService)
-                                copyResultText()
-                            }
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("复制", fontSize = 12.sp, color = sub)
-                    }
+                    ResultCopyButton(
+                        label = if (result.mode == ResultMode.PLAIN) "复制" else "复制答案",
+                        text = result.primaryCopy,
+                        color = sub,
+                    )
                     Spacer(Modifier.size(6.dp))
                     Box(
                         Modifier.size(30.dp).clip(CircleShape)
@@ -807,11 +810,11 @@ class JasmineOverlayService : Service() {
                     Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
                 ) {
                     SelectionContainer {
-                        if (resultSolve.value) {
-                            SolveResultContent(raw = resultBody.value, fg = fg, sub = sub, accent = accent)
+                        if (result.parsed != null) {
+                            SolveResultContent(result, fg = fg, sub = sub, accent = accent)
                         } else {
                             Text(
-                                resultBody.value,
+                                result.text,
                                 fontSize = 14.sp,
                                 color = fg,
                                 lineHeight = 22.sp,
@@ -841,9 +844,25 @@ class JasmineOverlayService : Service() {
     }
 
     @Composable
-    private fun SolveResultContent(raw: String, fg: ComposeColor, sub: ComposeColor, accent: ComposeColor) {
-        val parsed = remember(raw) { SolveResultParser.parse(raw) }
-        var expanded by remember(raw) { mutableStateOf(false) }
+    private fun ResultCopyButton(label: String, text: String?, color: ComposeColor) {
+        Text(
+            label, fontSize = 12.sp, color = if (text == null) color.copy(alpha = 0.5f) else color,
+            modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                .background(if (resultDark.value) ComposeColor(0x22FFFFFF) else ComposeColor(0x12000000))
+                .clickable(enabled = text != null) {
+                    if (text != null) {
+                        Haptics.tap(this@JasmineOverlayService)
+                        copyPlainText(text, "茉莉结果")
+                    }
+                }
+                .padding(horizontal = 9.dp, vertical = 5.dp),
+        )
+    }
+
+    @Composable
+    private fun SolveResultContent(result: OverlayResult, fg: ComposeColor, sub: ComposeColor, accent: ComposeColor) {
+        val parsed = result.parsed ?: return
+        var expanded by remember(result) { mutableStateOf(false) }
         val answer = remember(parsed.answer) { SolveResultParser.normalizeMathDelimiters(parsed.answer) }
         val solution = remember(parsed.solution) { SolveResultParser.normalizeMathDelimiters(parsed.solution.orEmpty()) }
         Column(Modifier.fillMaxWidth()) {
@@ -851,6 +870,9 @@ class JasmineOverlayService : Service() {
                 Text("答案", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = accent)
                 Spacer(Modifier.height(6.dp))
                 MathRichText(text = answer, color = fg, fontSize = 16.sp, lineHeight = 26.sp)
+                Spacer(Modifier.height(12.dp))
+            } else {
+                Text(if (solution.isBlank()) "暂无答案" else "见下方解析", fontSize = 14.sp, color = sub)
                 Spacer(Modifier.height(12.dp))
             }
             if (solution.isNotBlank()) {
@@ -874,11 +896,10 @@ class JasmineOverlayService : Service() {
                 }
                 if (expanded) {
                     Spacer(Modifier.height(8.dp))
+                    DisableSelection { ResultCopyButton("复制全文", result.fullCopy, accent) }
+                    Spacer(Modifier.height(8.dp))
                     MathRichText(text = solution, color = fg, fontSize = 14.sp, lineHeight = 23.sp)
                 }
-            }
-            if (parsed.answer.isBlank() && parsed.solution.isNullOrBlank()) {
-                MathRichText(text = raw, color = fg, fontSize = 14.sp, lineHeight = 23.sp)
             }
         }
     }
@@ -1063,15 +1084,13 @@ class JasmineOverlayService : Service() {
         overlayOwners.remove(view)?.destroy()
     }
 
-    private fun copyResultText() {
-        copyPlainText(resultBody.value, "茉莉结果")
-    }
-
     private fun copyPlainText(text: String, label: String) {
         if (text.isBlank()) return
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show()
+        val copied = runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        }.isSuccess
+        Toast.makeText(this, if (copied) "已复制" else "复制失败，请重试", Toast.LENGTH_SHORT).show()
     }
 
     private fun closeAllPanels() {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.molidx.overlay.BuiltinModel
 import com.molidx.shared.ApiProtocol
 import com.molidx.shared.LlmClient
 import com.molidx.shared.Prompts
@@ -19,9 +20,9 @@ data class Settings(
     val model: String = Prompts.DEFAULT_MODEL,
     val domain: String = "通用百科",
     val selectionEnabled: Boolean = true,
-    val autoPopupOnSelection: Boolean = false, // 对应 2C：默认「选中后点茉莉花才解释」，可开启自动弹
+    val autoPopupOnSelection: Boolean = false, // 默认关闭；用户在截图方式中确认后才自动解释选区。
     val darkMode: Boolean = false,
-    val jasmineThemeColor: Int = 0x2F8F6A,
+    val jasmineThemeColor: Int = ThemeDefaults.JASMINE_GREEN,
     val shareCardEnabled: Boolean = true,
     val localCollectionEnabled: Boolean = true,
     // 新交互：DIY 人格 + 视觉模型解题（解题选 B）
@@ -42,9 +43,9 @@ data class Settings(
     val thinkingMode: String = Prompts.THINKING_AUTO,
     // ---------- App 界面外观 ----------
     /** 界面主色（ARGB） */
-    val uiThemeColor: Int = 0x2F8F6A,
+    val uiThemeColor: Int = ThemeDefaults.JASMINE_GREEN,
     /** 浮窗主色（ARGB）；overlayFollowUiColor=true 时跟随界面 */
-    val overlayThemeColor: Int = 0x2F8F6A,
+    val overlayThemeColor: Int = ThemeDefaults.JASMINE_GREEN,
     val overlayFollowUiColor: Boolean = true,
     val uiFontScale: Float = 1f,
     val uiFontWeight: Int = 400,
@@ -63,9 +64,9 @@ data class Settings(
     val jasmineSize: Float = 1f,
     /** 浮窗面板尺寸倍率 0.8~1.25 */
     val panelSize: Float = 1f,
-    /** 桌宠皮肤兼容字段：false=经典，true+空=分层露铃，true+dew=内置 Live2D/网格，true+pet-*.zip=外部模型。 */
-    val dynamicSkin: Boolean = false,
-    val petModel: String = "",
+    /** 兼容字段：false=初代，true+空=分层露铃，true+jasmine/dew=内置模型，true+pet-*.zip=外部模型。 */
+    val dynamicSkin: Boolean = true,
+    val petModel: String = BuiltinModel.JASMINE.key,
     val importedPet: String = "",
 ) {
     /** 实际生效的浮窗主色：默认跟随界面色，用户单独指定后以浮窗设置为准 */
@@ -335,6 +336,13 @@ class SettingsStore(context: Context) {
             .apply()
     }
 
+    private fun loadThemeColor(key: String): Int {
+        val stored = encPrefs.getInt(key, ThemeDefaults.JASMINE_GREEN)
+        val color = ThemeDefaults.migrateColor(stored)
+        if (color != stored) encPrefs.edit().putInt(key, color).apply()
+        return color
+    }
+
     private fun loadSettings(): Settings {
         // 旧版本写过 deepseek-chat / deepseek-reasoner / deepseek-vl2；
         // 当前默认 deepseek-flash（DeepSeek-V4.1-Flash，原生多模态，速度更快），自动迁移旧默认值。
@@ -374,7 +382,7 @@ class SettingsStore(context: Context) {
             selectionEnabled = encPrefs.getBoolean("selectionEnabled", true),
             autoPopupOnSelection = encPrefs.getBoolean("autoPopupOnSelection", false),
             darkMode = encPrefs.getBoolean("darkMode", false),
-            jasmineThemeColor = encPrefs.getInt("jasmineThemeColor", 0x2F8F6A),
+            jasmineThemeColor = loadThemeColor("jasmineThemeColor"),
             shareCardEnabled = encPrefs.getBoolean("shareCardEnabled", true),
             localCollectionEnabled = encPrefs.getBoolean("localCollectionEnabled", true),
             activePersonaId = encPrefs.getString("activePersonaId", PresetPersonas.DEFAULT_ID)
@@ -388,8 +396,8 @@ class SettingsStore(context: Context) {
             jasmineAlpha = encPrefs.getFloat("jasmineAlpha", 1f).coerceIn(0.25f, 1f),
             panelAlpha = encPrefs.getFloat("panelAlpha", 1f).coerceIn(0.25f, 1f),
             thinkingMode = Prompts.normalizeThinking(encPrefs.getString("thinkingMode", Prompts.THINKING_AUTO)),
-            uiThemeColor = encPrefs.getInt("uiThemeColor", 0x2F8F6A),
-            overlayThemeColor = encPrefs.getInt("overlayThemeColor", 0x2F8F6A),
+            uiThemeColor = loadThemeColor("uiThemeColor"),
+            overlayThemeColor = loadThemeColor("overlayThemeColor"),
             overlayFollowUiColor = encPrefs.getBoolean("overlayFollowUiColor", true),
             uiFontScale = encPrefs.getFloat("uiFontScale", 1f).coerceIn(0.85f, 1.3f),
             uiFontWeight = encPrefs.getInt("uiFontWeight", 400),
@@ -402,8 +410,10 @@ class SettingsStore(context: Context) {
             overlayBackground = encPrefs.getString("overlayBackground", "") ?: "",
             jasmineSize = encPrefs.getFloat("jasmineSize", 1f).coerceIn(0.65f, 1.5f),
             panelSize = encPrefs.getFloat("panelSize", 1f).coerceIn(0.8f, 1.25f),
-            dynamicSkin = encPrefs.getBoolean("dynamicSkin", false),
-            petModel = encPrefs.getString("petModel", "").orEmpty(),
+            dynamicSkin = encPrefs.getBoolean("dynamicSkin", true),
+            // 旧版只有 dynamicSkin=true 而没有 petModel 时使用的是分层露铃。
+            petModel = encPrefs.getString("petModel", null)
+                ?: if (encPrefs.contains("dynamicSkin")) "" else BuiltinModel.JASMINE.key,
             importedPet = encPrefs.getString("importedPet", "").orEmpty(),
         )
     }

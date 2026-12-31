@@ -15,7 +15,7 @@ import com.molidx.shared.Prompts
 import com.molidx.shared.SolveAgent
 import com.molidx.shared.Srs
 import com.molidx.shared.WordRanker
-import com.molidx.shared.isTermLike
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,6 +26,29 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicLong
+
+/** 查词的每个终态都要替换浮窗中的“正在识别”，不把识别器异常当成空白图片。 */
+internal suspend fun wordLookupResult(
+    cachedText: String?,
+    recognize: suspend () -> List<String>,
+    segment: (String) -> List<String> = WordSegmenter::segment,
+): AppBus.Event {
+    fun failure(message: String) = AppBus.Event.ExplainResult(term = "", ok = false, message = message)
+
+    val lines = try {
+        cachedText?.takeIf { it.isNotBlank() }?.lines() ?: recognize()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        return failure("本地文字识别失败，请重新框选后重试")
+    }
+    val text = lines.joinToString("\n")
+    if (text.isBlank()) return failure("未识别到选区文字，试试框选更清晰的文字")
+
+    val terms = WordRanker.rankFromLines(lines, 8, lines.flatMap(segment))
+    if (terms.isEmpty()) return failure("已识别到文字，但没有可查询的词，请框选正文或单个词语")
+    return AppBus.Event.WordCandidates(terms, text)
+}
 
 /**
  * 统一协调器：处理所有模型调用与本地落盘。
@@ -151,23 +174,10 @@ class ExplainCoordinator(
         fun stale(): Boolean = dropletGeneration.get() != generation
         when (event.mode) {
             DropletMode.WORD -> {
-                val lines: List<String> = event.ocrText?.takeIf { it.isNotBlank() }?.let { listOf(it) }
-                    ?: runCatching { OcrEngine.recognizeLines(event.bitmap) }.getOrDefault(emptyList()).map { it.text }
-                val ocrText = lines.joinToString("\n")
-                if (stale()) return
-                if (ocrText.isBlank()) {
-                    bus.emit(AppBus.Event.Toast("未识别到选区文字，试试框选更清晰的文字"))
-                    return
-                }
-                // 只在选区 OCR 文本内提取候选：先按行过滤聊天/评论 UI 噪声，再用 ICU 分词锁定真正词语
-                val seeds = lines.flatMap { WordSegmenter.segment(it) }
-                val terms = WordRanker.rankFromLines(lines, 8, seeds)
-                if (stale()) return
-                if (terms.isEmpty()) {
-                    bus.emit(AppBus.Event.Toast("未识别到可查询的词，试试框选更清晰的文字"))
-                    return
-                }
-                bus.emit(AppBus.Event.WordCandidates(terms, ocrText))
+                val result = wordLookupResult(event.ocrText, recognize = {
+                    OcrEngine.recognizeLines(event.bitmap).map { it.text }
+                })
+                if (!stale()) bus.emit(result)
             }
             DropletMode.SOLVE -> {
                 val s = settings.current()

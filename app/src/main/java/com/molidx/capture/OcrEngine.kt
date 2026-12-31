@@ -8,6 +8,7 @@ import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.molidx.shared.isTermLike
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * 本地中文离线 OCR：ML Kit TextRecognition（中文模型随包，不上传整图）。
@@ -34,8 +35,11 @@ object OcrEngine {
                     }
                 if (cont.isActive) cont.resume(lines)
             }
-            .addOnFailureListener {
-                if (cont.isActive) cont.resume(emptyList())
+            .addOnFailureListener { error ->
+                if (cont.isActive) cont.resumeWithException(error)
+            }
+            .addOnCanceledListener {
+                if (cont.isActive) cont.resumeWithException(IllegalStateException("OCR task canceled"))
             }
     }
 
