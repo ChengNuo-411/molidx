@@ -60,9 +60,20 @@ class JasmineView(context: Context) : View(context) {
     private val modelRig = PetRig()
     var dynamicSkin = false
         private set
+    internal val isJasmine: Boolean get() = dynamicSkin && modelName == BuiltinModel.JASMINE.key
+    private var previewPending = false
+    private var previewUntil = 0L
+
+    /** Call from a preview button, not on every recomposition. Start on the first loaded frame. */
+    fun previewMotion(motion: PetMotion) {
+        if (!petMode || !isJasmine) return
+        petMotion = motion
+        previewPending = true
+    }
 
     fun selectSkin(dynamic: Boolean, model: String) {
         if (dynamicSkin == dynamic && modelName == model) return
+        if (isJasmine) petMotion = PetMotion.IDLE
         releaseModel()
         tracks = null
         modelRig.say("", 0)
@@ -153,6 +164,7 @@ class JasmineView(context: Context) : View(context) {
         set(value) {
             field = value
             if (value) ensureSkin() else {
+                petMotion = PetMotion.IDLE
                 releaseModel()
                 tracks = null
                 dew = null
@@ -162,6 +174,8 @@ class JasmineView(context: Context) : View(context) {
         }
     var petMotion: PetMotion = PetMotion.IDLE
         set(value) {
+            previewPending = false
+            previewUntil = 0L
             field = value
             invalidate()
         }
@@ -177,6 +191,9 @@ class JasmineView(context: Context) : View(context) {
     var onGesture: (Gesture) -> Unit = { _ -> }
     var onDrag: (dx: Int, dy: Int) -> Unit = { _, _ -> }
     var onDragEnd: () -> Unit = {}
+    internal var onFastDragEnd: () -> Unit = {}
+    private val dragRelease = DragRelease()
+    private var fastRelease = false
 
     private val controller = GestureController(
         context,
@@ -191,7 +208,10 @@ class JasmineView(context: Context) : View(context) {
             if (petMode && modelName.isNotEmpty()) modelRig.drag(dx / density, dy / density)
             onDrag(dx, dy)
         },
-        onDragEnd = { onDragEnd() },
+        onDragEnd = {
+            if (fastRelease) onFastDragEnd()
+            onDragEnd()
+        },
     )
 
     private val density = resources.displayMetrics.density
@@ -324,6 +344,16 @@ class JasmineView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        fastRelease = false
+        if (petMode && isJasmine) {
+            val x = event.rawX / density
+            val y = event.rawY / density
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> dragRelease.start(x, y, event.eventTime)
+                MotionEvent.ACTION_MOVE -> dragRelease.move(x, y, event.eventTime)
+                MotionEvent.ACTION_UP -> fastRelease = dragRelease.move(x, y, event.eventTime)
+            }
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (petMode && width > 0 && height > 0) {
@@ -483,9 +513,16 @@ class JasmineView(context: Context) : View(context) {
         val model = renderer
         if (model != null) {
             val now = SystemClock.uptimeMillis()
+            val restart = previewPending
+            if (restart) {
+                previewPending = false
+                previewUntil = now + petMotion.holdMs
+            } else if (previewUntil > 0 && now >= previewUntil) {
+                petMotion = PetMotion.IDLE
+            }
             modelRig.update(now, petMotion)
             controls.update(modelRig, petMotion, now)
-            tracks?.apply(now, controls, controls.idleWeight, petMotion, modelRig.speaking)
+            tracks?.apply(now, controls, controls.idleWeight, petMotion, modelRig.speaking, restart)
             model.draw(canvas, width, height, pressScale, controls)
             if (modelRig.speaking) return
         } else if (skin != null) {

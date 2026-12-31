@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -66,6 +67,7 @@ import com.molidx.data.SkinLibrary
 import com.molidx.data.SkinLibraryStore
 import com.molidx.overlay.CubismBackend
 import com.molidx.overlay.JasmineView
+import com.molidx.overlay.PetMotion
 import com.molidx.overlay.ModelArchive
 import com.molidx.overlay.stageModel
 import com.molidx.shared.ApiProtocol
@@ -911,9 +913,49 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: () -> Unit) {
 }
 
 @Composable
+private fun JasmineMotionGallery() {
+    var open by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf<JasmineView?>(null) }
+    var last by remember { mutableStateOf<PetMotion?>(null) }
+    OutlinedButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth()) {
+        Text(if (open) "收起动作预览" else "小茉莉 · 试播新动作")
+    }
+    if (!open) return
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+        AndroidView(
+            factory = { context ->
+                JasmineView(context).apply {
+                    selectSkin(true, "jasmine")
+                    petMode = true
+                    preview = this
+                }
+            },
+            onReset = null,
+            onRelease = { it.petMode = false; preview = null },
+            modifier = Modifier.size(196.dp),
+        )
+        Text("仅在此处试播，不切换桌宠皮肤", fontSize = 12.sp, color = Color(0xFF5B776A))
+        PetMotion.entries.drop(5).chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                row.forEach { motion ->
+                    TextButton(
+                        onClick = { last = motion; preview?.previewMotion(motion) }, modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                    ) {
+                        Text(motion.label, fontSize = 12.sp, color = JasmineGreen,
+                            fontWeight = if (motion == last) FontWeight.Bold else FontWeight.Normal)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SkinLibraryPage(library: SkinLibrary, store: SkinLibraryStore) {
     var deleting by remember { mutableStateOf<SkinEntry?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        JasmineMotionGallery()
         library.skins.forEach { entry ->
             val current = entry.id == library.currentSkinId
             val unavailable = entry.requiresCore && !CubismBackend.available

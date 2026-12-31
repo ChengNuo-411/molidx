@@ -165,6 +165,7 @@ class JasmineOverlayService : Service() {
             onGesture = { gesture -> handleGesture(gesture) }
             onDrag = { dx, dy -> dragBy(dx, dy) }
             onDragEnd = { snapToEdge() }
+            onFastDragEnd = petIdle::stumble
         }
         jasmineParams = overlayParams(sizeDp(58), sizeDp(58), initialX(), initialY(), focusable = false)
         wm.addView(jasmineView, jasmineParams)
@@ -180,6 +181,7 @@ class JasmineOverlayService : Service() {
                 AppLanguage = s.language
                 // 皮肤库与悬浮窗共享同一份持久选择；合并上游设置页后必须显式通知 JasmineView。
                 jasmineView.selectSkin(s.dynamicSkin, s.petModel)
+                if (state == JasmineState.PET_CHAT) startPetIdle()
                 jasmineView.themeColor = s.effectiveOverlayColor
                 jasmineView.alpha = s.jasmineAlpha.coerceIn(0.25f, 1f)
                 resizeJasmineWindow(state == JasmineState.PET_CHAT)
@@ -462,8 +464,8 @@ class JasmineOverlayService : Service() {
     }
 
     private fun startPetIdle() {
+        petIdle.start(scope, jasmineView.isJasmine)
         if (petMotionJob?.isActive == true) return
-        petIdle.start(scope)
         petMotionJob = scope.launch {
             petIdle.motion.collect { motion ->
                 if (state == JasmineState.PET_CHAT) {
