@@ -50,7 +50,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -61,15 +60,7 @@ import com.molidx.capture.CropMode
 import com.molidx.data.ModelProfile
 import com.molidx.data.Settings
 import com.molidx.data.SettingsStore
-import com.molidx.data.SkinEntry
-import com.molidx.data.SkinInstallResult
-import com.molidx.data.SkinLibrary
 import com.molidx.data.SkinLibraryStore
-import com.molidx.overlay.CubismBackend
-import com.molidx.overlay.JasmineView
-import com.molidx.overlay.PetMotion
-import com.molidx.overlay.ModelArchive
-import com.molidx.overlay.stageModel
 import com.molidx.shared.ApiProtocol
 import com.molidx.shared.Card
 import com.molidx.shared.LlmClient
@@ -227,6 +218,7 @@ fun SettingsScreen(
             AboutPage(settingsStore, onOpenSystemSettings)
         }
         "skins" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            BackHandler { page = "home" }
             SubHeader("桌宠皮肤库") { page = "home" }
             SkinLibraryPage(skinLibrary, skinLibraryStore)
         }
@@ -910,130 +902,4 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: () -> Unit) {
         Text(label, fontSize = 13.sp, color = Color(0xFF1B3A2F), modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = { onChange() })
     }
-}
-
-@Composable
-private fun JasmineMotionGallery() {
-    var open by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<JasmineView?>(null) }
-    var last by remember { mutableStateOf<PetMotion?>(null) }
-    OutlinedButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth()) {
-        Text(if (open) "收起动作预览" else "小茉莉 · 试播新动作")
-    }
-    if (!open) return
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-        AndroidView(
-            factory = { context ->
-                JasmineView(context).apply {
-                    selectSkin(true, "jasmine")
-                    petMode = true
-                    preview = this
-                }
-            },
-            onReset = null,
-            onRelease = { it.petMode = false; preview = null },
-            modifier = Modifier.size(196.dp),
-        )
-        Text("仅在此处试播，不切换桌宠皮肤", fontSize = 12.sp, color = Color(0xFF5B776A))
-        PetMotion.entries.drop(5).chunked(3).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                row.forEach { motion ->
-                    TextButton(
-                        onClick = { last = motion; preview?.previewMotion(motion) }, modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 2.dp),
-                    ) {
-                        Text(motion.label, fontSize = 12.sp, color = JasmineGreen,
-                            fontWeight = if (motion == last) FontWeight.Bold else FontWeight.Normal)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SkinLibraryPage(library: SkinLibrary, store: SkinLibraryStore) {
-    var deleting by remember { mutableStateOf<SkinEntry?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        JasmineMotionGallery()
-        library.skins.forEach { entry ->
-            val current = entry.id == library.currentSkinId
-            val unavailable = entry.requiresCore && !CubismBackend.available
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = if (current) JasmineMint else Color.White),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(store.displayName(entry), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = JasmineGreen)
-                        Text(
-                            when {
-                                unavailable -> "已保留；此轻量版需要官方 Cubism Core 才能运行"
-                                entry.id == SkinLibrary.BUILTIN_JASMINE && !CubismBackend.available -> "内置皮肤 · 网格渲染"
-                                entry.isBuiltin -> "内置皮肤"
-                                else -> "自制 Live2D · ${entry.sizeBytes / 1024} KiB"
-                            },
-                            fontSize = 11.sp, color = Color(0xFF6B877A),
-                        )
-                    }
-                    if (current) Text("使用中", fontSize = 11.sp, color = JasmineGreen)
-                    else OutlinedButton(enabled = !unavailable, onClick = { store.select(entry.id) }) { Text("使用") }
-                    if (!entry.isBuiltin) OutlinedButton(onClick = { deleting = entry }) { Text("删除") }
-                }
-            }
-        }
-        Text(
-            "已用 ${store.usedBytes() / (1024 * 1024)} MiB / ${library.quotaBytes / (1024 * 1024)} MiB。导入失败不会删除原有皮肤。",
-            fontSize = 11.sp, color = Color(0xFF6B877A),
-        )
-        CoreTools(store)
-    }
-    deleting?.let { entry ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("删除皮肤？") },
-            text = {
-                val fallback = if (library.currentSkinId == entry.id) "将切回「${SkinLibrary.JASMINE_NAME}」。" else ""
-                Text("将删除应用保存的「${store.displayName(entry)}」副本。$fallback")
-            },
-            confirmButton = { TextButton(onClick = { store.remove(entry.id); deleting = null }) { Text("删除") } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
-        )
-    }
-}
-
-@Composable
-private fun CoreTools(store: SkinLibraryStore) {
-    if (!CubismBackend.available) {
-        Text("当前是轻量版。外部 Live2D 模型会保留在皮肤库中，安装官方 Core 版后即可使用。", fontSize = 11.sp, color = Color(0xFF6B877A))
-        return
-    }
-    val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("选择标准 Live2D ZIP，最多 32 MiB。") }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            busy = true
-            try {
-                val staging = withContext(Dispatchers.IO) { stageModel(context, uri) }
-                message = when (val result = store.installStagedModel(staging)) {
-                    is SkinInstallResult.Added -> "已安装并切换：${result.entry.name}"
-                    is SkinInstallResult.Duplicate -> "内容相同的皮肤已存在：${result.entry.name}"
-                    is SkinInstallResult.Failed -> result.message
-                }
-            } catch (_: Exception) {
-                message = "导入失败：请检查 ZIP 内的 model3.json、MOC3 和纹理。"
-            } finally { busy = false }
-        }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(enabled = !busy, onClick = { picker.launch(arrayOf("application/zip", "application/x-zip-compressed")) }) { Text("导入 Live2D ZIP") }
-        if (busy) Text("处理中…", fontSize = 11.sp, color = Color(0xFF6B877A))
-    }
-    Text(message, fontSize = 11.sp, color = Color(0xFF5B776A))
 }

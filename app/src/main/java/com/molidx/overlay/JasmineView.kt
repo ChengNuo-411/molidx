@@ -54,6 +54,8 @@ class JasmineView(context: Context) : View(context) {
     private var renderer: PetRenderer? = null
     private var tracks: DewTracks? = null
     private var loading: Job? = null
+    private val loads = SkinLoad()
+    internal var onPreviewFailure: (() -> Unit)? = null
     private val main = Handler(Looper.getMainLooper())
     private val releaseDetached = Runnable { if (!isAttachedToWindow) releaseModel() }
     private val controls = PetParameters()
@@ -86,6 +88,7 @@ class JasmineView(context: Context) : View(context) {
     }
 
     private fun releaseModel() {
+        loads.invalidate()
         main.removeCallbacks(releaseDetached)
         loading?.cancel()
         loading = null
@@ -114,31 +117,40 @@ class JasmineView(context: Context) : View(context) {
         }
         if (!isAttachedToWindow || loading != null || renderer != null) return
         val selected = modelName
+        val ticket = loads.ticket()
         val builtin = BuiltinModel.fromKey(selected)
+        val previewOnly = onPreviewFailure != null
         loading = CoroutineScope(Dispatchers.Main).launch {
             var pending: PetRenderer? = null
             var animation = tracks
             try {
                 withContext(Dispatchers.IO) {
-                    if (builtin != null && animation == null) {
-                        animation = try {
-                            resources.assets.open(builtin.tracks).bufferedReader().use { DewTracks(it.readText()) }
+                    SkinLoad.serialized {
+                        if (builtin != null && animation == null) {
+                            animation = try {
+                                resources.assets.open(builtin.tracks).bufferedReader().use { DewTracks(it.readText()) }
+                            } catch (e: Exception) {
+                                android.util.Log.w("JasmineView", "Using procedural motion for $selected", e)
+                                null
+                            }
+                        }
+                        pending = try {
+                            CubismBackend.load(context.applicationContext, selected)
                         } catch (e: Exception) {
-                            android.util.Log.w("JasmineView", "Using procedural motion for $selected", e)
+                            android.util.Log.w("JasmineView", "Core model unavailable", e)
+                            null
+                        } catch (e: LinkageError) {
+                            android.util.Log.w("JasmineView", "Core ABI unavailable", e)
                             null
                         }
+                        if (pending == null) {
+                            // Never substitute a different character for an external preview.
+                            check(!previewOnly || builtin != null)
+                            pending = MeshPet(resources.assets, builtin ?: BuiltinModel.DEW)
+                        }
                     }
-                    pending = try {
-                        CubismBackend.load(context.applicationContext, selected)
-                    } catch (e: Exception) {
-                        android.util.Log.w("JasmineView", "Core model unavailable", e)
-                        null
-                    } catch (e: LinkageError) {
-                        android.util.Log.w("JasmineView", "Core ABI unavailable", e)
-                        null
-                    }
-                    if (pending == null) pending = MeshPet(resources.assets, builtin ?: BuiltinModel.DEW)
                 }
+                if (!loads.accepts(ticket)) return@launch
                 renderer = pending
                 tracks = animation
                 pending = null
@@ -151,6 +163,8 @@ class JasmineView(context: Context) : View(context) {
                 throw e
             } catch (e: Exception) {
                 android.util.Log.w("JasmineView", "Unable to load $selected", e)
+                if (!loads.accepts(ticket)) return@launch
+                onPreviewFailure?.let { it(); return@launch }
                 ensurePetBitmaps()
                 android.widget.Toast.makeText(context, "模型加载失败，暂时显示初代小茉莉", android.widget.Toast.LENGTH_SHORT).show()
                 invalidate()
