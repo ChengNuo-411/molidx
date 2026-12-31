@@ -81,7 +81,7 @@ object LlmClient {
         val keyErr = keyError(cfg.apiKey)
         if (keyErr != null) return@withContext Result.Err(keyErr)
         if (cfg.apiBase.isBlank()) return@withContext Result.Err("请先填写 API Base")
-        if (cfg.model.isBlank()) return@withContext Result.Err("请先选择或填写模型")
+        if (cfg.model.isBlank()) return@withContext Result.Err("请先在设置中获取模型列表并添加配置")
         val key = normalizeKey(cfg.apiKey)
         val base = cfg.apiBase.trim().trimEnd('/')
         try {
@@ -180,6 +180,7 @@ object LlmClient {
         }
         val partial = StringBuilder()
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             requestMethod = "POST"
             connectTimeout = cfg.timeoutMs
             readTimeout = cfg.timeoutMs
@@ -469,12 +470,13 @@ object LlmClient {
                 val url = when (protocol) {
                     ApiProtocol.OPENAI, ApiProtocol.OPENAI_RESPONSES -> {
                         headers["Authorization"] = "Bearer $key"
-                        "$base/models"
+                        base.removeSuffix("/chat/completions").removeSuffix("/responses") + "/models"
                     }
                     ApiProtocol.ANTHROPIC -> {
                         headers["x-api-key"] = key
                         headers["anthropic-version"] = "2023-06-01"
-                        if (base.endsWith("/v1")) "$base/models" else "$base/v1/models"
+                        val root = base.removeSuffix("/messages")
+                        if (root.endsWith("/v1")) "$root/models" else "$root/v1/models"
                     }
                     ApiProtocol.GEMINI -> {
                         geminiRoot(base) + "/models?key=" + URLEncoder.encode(key, "UTF-8")
@@ -488,8 +490,10 @@ object LlmClient {
                     val arr = j.optJSONArray("models")
                     if (arr != null) {
                         for (i in 0 until arr.length()) {
-                            val name = arr.optJSONObject(i)?.optString("name")
-                                ?.removePrefix("models/") ?: continue
+                            val item = arr.optJSONObject(i) ?: continue
+                            val methods = item.optJSONArray("supportedGenerationMethods")
+                            if (methods != null && (0 until methods.length()).none { methods.optString(it) == "generateContent" }) continue
+                            val name = (item.opt("name") as? String)?.trim()?.removePrefix("models/") ?: continue
                             if (name.isNotBlank()) out.add(name)
                         }
                     }
@@ -497,12 +501,12 @@ object LlmClient {
                     val arr = j.optJSONArray("data")
                     if (arr != null) {
                         for (i in 0 until arr.length()) {
-                            val id = arr.optJSONObject(i)?.optString("id") ?: continue
+                            val id = (arr.optJSONObject(i)?.opt("id") as? String)?.trim() ?: continue
                             if (id.isNotBlank()) out.add(id)
                         }
                     }
                 }
-                if (out.isEmpty()) ModelsResult.Err("服务商没有返回可用模型，可手动填写模型 ID")
+                if (out.isEmpty()) ModelsResult.Err("未获取到模型，请核对服务商、协议和地址后重试")
                 else ModelsResult.Ok(out.distinct().sorted())
             } catch (e: Exception) {
                 ModelsResult.Err(friendlyError(e))
@@ -525,6 +529,7 @@ object LlmClient {
         // 断连自动重试一次：移动网络偶发 reset/超时很常见，避免直接报错让用户重发
         repeat(2) { attempt ->
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
                 requestMethod = method
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
@@ -583,6 +588,7 @@ object LlmClient {
     }
 
     private fun httpErrorText(code: Int, raw: String): String {
+        if (code in 300..399) return "接口重定向，请直接填写服务商的最终 API 地址"
         val detail = runCatching {
             val j = JSONObject(raw)
             j.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }

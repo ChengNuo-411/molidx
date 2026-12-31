@@ -1,6 +1,7 @@
 package com.molidx.ui
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -17,11 +18,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -46,11 +51,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.molidx.capture.CropMode
+import com.molidx.data.ModelProfile
+import com.molidx.data.Settings
 import com.molidx.data.SettingsStore
 import com.molidx.data.SkinEntry
 import com.molidx.data.SkinInstallResult
@@ -65,7 +73,10 @@ import com.molidx.shared.Card
 import com.molidx.shared.LlmClient
 import com.molidx.shared.Prompts
 import com.molidx.shared.ProviderPresets
+import java.net.URI
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -93,7 +104,7 @@ fun PermissionGuide(
             PermissionRow("悬浮窗权限", overlayGranted, onRequestOverlay)
             PermissionRow("无障碍取词", a11yGranted, onRequestA11y)
             PermissionRow("截屏授权（双击框选用）", captureGranted, onRequestCapture)
-            PermissionRow("模型 API Key", apiKeySet, null)
+            PermissionRow(tr("默认模型配置"), apiKeySet, null, tr("未配置"))
             Spacer(Modifier.height(10.dp))
             Button(
                 onClick = onToggleOverlay,
@@ -106,13 +117,13 @@ fun PermissionGuide(
 }
 
 @Composable
-private fun PermissionRow(label: String, granted: Boolean, onClick: (() -> Unit)?) {
+private fun PermissionRow(label: String, granted: Boolean, onClick: (() -> Unit)?, missing: String = "未开启") {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text("$label  ${if (granted) "✅" else "未开启"}", fontSize = 13.sp, color = Color(0xFF1B3A2F))
+        Text("$label  ${if (granted) "✅" else missing}", fontSize = 13.sp, color = Color(0xFF1B3A2F))
         if (onClick != null && !granted) {
             OutlinedButton(onClick = onClick, modifier = Modifier.height(32.dp)) { Text("去开启", fontSize = 12.sp) }
         }
@@ -188,17 +199,14 @@ fun ReviewScreen(
 fun SettingsScreen(
     settingsStore: SettingsStore,
     skinLibraryStore: SkinLibraryStore,
-    onApiKeyChange: (String) -> Boolean,
     onOpenSystemSettings: () -> Unit,
 ) {
     var page by remember { mutableStateOf("home") }
-    val ctxHolder = LocalContext.current
     val settings by settingsStore.settings.collectAsStateWithLifecycle()
     val skinLibrary by skinLibraryStore.library.collectAsStateWithLifecycle()
     when (page) {
         "models" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SubHeader(tr("模型选择")) { page = "home" }
-            ModelSettingsPage(settingsStore, onApiKeyChange)
+            ModelSettingsPage(settingsStore, settings) { page = "home" }
         }
         "capture" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SubHeader(tr("截图方式")) { page = "home" }
@@ -223,12 +231,11 @@ fun SettingsScreen(
         else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             CategoryCard("🎨", tr("界面设置"), tr("颜色、字体、语言、背景、深色模式")) { page = "interface" }
             CategoryCard("✨", tr("浮窗设置"), tr("小茉莉外观、字体、透明度、大小、背景")) { page = "overlay" }
-            CategoryCard("🧠", tr("模型选择"), tr("服务商、协议、API Key、模型与思考强度")) { page = "models" }
+            CategoryCard("🧠", tr("模型选择"), tr("管理模型配置、默认模型与思考强度")) { page = "models" }
             CategoryCard("✂", tr("截图方式"), tr("框选截图、磁吸选区与划词自动解释")) { page = "capture" }
             CategoryCard("🐾", "桌宠皮肤库", "内置皮肤、自制 Live2D 模型和导入管理") { page = "skins" }
             CategoryCard("ℹ️", tr("关于"), tr("版本、交互说明、权限与诊断")) { page = "about" }
-            Text("当前服务商：${ProviderPresets.find(settings.providerId).name} · 模型：${settings.model}",
-                fontSize = 11.sp, color = Color(0xFF8A9A93))
+            ModelSummary(settings)
         }
     }
 }
@@ -277,8 +284,7 @@ private fun AboutPage(settingsStore: SettingsStore, onOpenSystemSettings: () -> 
             }
         }) { Text(tr("复制浮窗诊断日志")) }
     }
-    Text("当前服务商：${ProviderPresets.find(settings.providerId).name} · 模型：${settings.model}",
-        fontSize = 11.sp, color = Color(0xFF8A9A93))
+    ModelSummary(settings)
 }
 
 @Composable
@@ -310,192 +316,276 @@ private fun CategoryCard(icon: String, title: String, subtitle: String, onClick:
     }
 }
 
-/** 旧版模型配置内容（现位于「模型选择」子页） */
+private val ModelProfile.displayName: String get() = "$name · $model"
+
 @Composable
-private fun ModelSettingsPage(
-    settingsStore: SettingsStore,
-    onApiKeyChange: (String) -> Boolean,
-) {
-    val settings by settingsStore.settings.collectAsStateWithLifecycle()
-    val hasApiKey by settingsStore.hasApiKey.collectAsStateWithLifecycle()
-    val keyInput = remember { mutableStateOf("") }
-    val keyState = keyInput.value
-    var saveStatus by remember { mutableStateOf<String?>(null) }
-    var saveOk by remember { mutableStateOf<Boolean?>(null) }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = rememberCoroutineScope()
-    var fetching by remember { mutableStateOf(false) }
-    var fetchMsg by remember { mutableStateOf<String?>(null) }
-    val preset = ProviderPresets.find(settings.providerId)
-    val candidates = remember(settings.fetchedModels, preset.id) {
-        ProviderPresets.candidates(preset.id, settings.fetchedModels)
+private fun ModelSummary(settings: Settings) {
+    val profile = settings.modelProfiles.firstOrNull { it.id == settings.defaultProfileId }
+    Text(
+        tr("默认模型配置") + " · " + (profile?.displayName ?: tr("未配置")),
+        fontSize = 12.sp, color = Color(0xFF5B776A),
+    )
+}
+
+private fun newProfile(providerId: String? = null): ModelProfile {
+    val preset = ProviderPresets.find(providerId)
+    return ModelProfile("", "", preset.id, preset.protocol.name, preset.apiBase, "", "")
+}
+
+@Composable
+private fun ModelSettingsPage(settingsStore: SettingsStore, settings: Settings, onBack: () -> Unit) {
+    var adding by remember { mutableStateOf<ModelProfile?>(null) }
+    var deleting by remember { mutableStateOf<ModelProfile?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    val start = adding
+    fun back() {
+        if (start == null) onBack() else adding = null
+    }
+    BackHandler { back() }
+    if (start != null) {
+        SubHeader(tr("添加模型配置")) { back() }
+        ModelProfileEditor(settingsStore, start) { adding = null }
+        return
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionTitle("模型服务商")
-        ChipRow(
-            labels = ProviderPresets.all.map { it.name },
-            selected = preset.name,
-            onPick = { name ->
-                val p = ProviderPresets.all.first { it.name == name }
-                // 每个服务商独立保存/恢复协议、地址、对话模型、视觉模型与 Key，互不串用
-                settingsStore.selectProvider(p.id)
-                keyInput.value = ""
-                saveStatus = null
-                saveOk = null
-                fetchMsg = null
-            },
-        )
-        SectionTitle("接口协议")
-        ChipRow(
-            labels = ApiProtocol.entries.map { it.label },
-            selected = ApiProtocol.fromId(settings.apiProtocol).label,
-            onPick = { label ->
-                val proto = ApiProtocol.entries.first { it.label == label }
-                settingsStore.update { it.copy(apiProtocol = proto.name) }
-            },
-        )
-        OutlinedTextField(
-            value = settings.apiBase,
-            onValueChange = { v -> settingsStore.update { it.copy(apiBase = v) } },
-            label = { Text("API Base 地址") },
+    SubHeader(tr("模型选择")) { back() }
+    SectionTitle(tr("默认思考强度"))
+    val levels = Prompts.THINKING_LEVELS.associateBy { tr(Prompts.thinkingLabel(it)) }
+    ChipRow(levels.keys.toList(), tr(Prompts.thinkingLabel(settings.thinkingMode))) { label ->
+        settingsStore.update { it.copy(thinkingMode = levels.getValue(label)) }
+    }
+    Text(
+        tr(Prompts.thinkingHint(settings.thinkingMode)) + " · " + tr("实际效果取决于模型和接口协议是否支持思考强度。"),
+        fontSize = 12.sp, color = Color(0xFF5B776A),
+    )
+    SectionTitle(tr("模型配置"))
+    Text(
+        tr(if (settings.modelProfiles.isEmpty()) "尚未配置模型。首次添加的配置将自动设为默认。"
+            else "默认配置用于新对话、查词和解题。已有对话可在浮窗中单独切换。"),
+        fontSize = 12.sp, color = Color(0xFF5B776A),
+    )
+    Button(
+        onClick = { failed = false; adding = newProfile() },
+        modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = JasmineGreen),
+    ) { Text(tr("添加模型配置")) }
+    if (failed) Text(tr("更新失败，请重试"), color = Color(0xFFC0392B))
+    settings.modelProfiles.forEach { profile ->
+        val isDefault = profile.id == settings.defaultProfileId
+        Card(
             modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-        )
-        OutlinedTextField(
-            value = keyState,
-            onValueChange = { keyInput.value = it },
-            label = { Text("API Key（仅本地加密保存）") },
-            placeholder = { Text(preset.keyHint, fontSize = 12.sp) },
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-        )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
-                val err = settingsStore.validateApiKey(keyState)
-                if (err != null) {
-                    saveStatus = err
-                    saveOk = false
-                } else {
-                    val ok = onApiKeyChange(keyState)
-                    saveStatus = if (ok) "API Key 已保存" else "保存失败，请重试"
-                    saveOk = ok
-                    if (ok) keyInput.value = ""
-                }
-            }, colors = ButtonDefaults.buttonColors(containerColor = JasmineGreen)) { Text("保存 API Key") }
-            OutlinedButton(
-                onClick = {
-                    val typed = keyInput.value.trim()
-                    val key = typed.ifBlank { settingsStore.apiKey() }
-                    val err = settingsStore.validateApiKey(key)
-                    if (err != null) {
-                        fetchMsg = if (typed.isBlank()) "请先填写并保存 API Key" else err
+            colors = CardDefaults.cardColors(containerColor = if (isDefault) JasmineMint else Color.White),
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(profile.displayName, fontWeight = FontWeight.SemiBold, color = Color(0xFF1B3A2F))
+                Text(tr("解题视觉模型") + " · " + profile.visionModel.ifBlank { tr("同对话模型") },
+                    fontSize = 12.sp, color = Color(0xFF5B776A))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (isDefault) {
+                        Text("✓ " + tr("默认"), color = JasmineGreen, fontSize = 13.sp, modifier = Modifier.weight(1f))
                     } else {
-                        if (typed.isNotBlank()) {
-                            val saved = onApiKeyChange(typed)
-                            if (!saved) {
-                                fetchMsg = "API Key 保存失败，请重试"
-                                return@OutlinedButton
-                            }
-                            keyInput.value = ""
-                            saveStatus = "API Key 已保存"
-                            saveOk = true
-                        }
-                        fetching = true
-                        fetchMsg = null
-                        scope.launch {
-                            when (val r = LlmClient.listModels(
-                                ApiProtocol.fromId(settings.apiProtocol), settings.apiBase, key,
-                            )) {
-                                is LlmClient.ModelsResult.Ok -> {
-                                    var pickedMain = ""
-                                    var pickedVision = ""
-                                    settingsStore.update { cur ->
-                                        val main = ProviderPresets.pickModel(cur.providerId, cur.model, r.models)
-                                        val vision = if (cur.visionModel.isBlank()) "" else {
-                                            ProviderPresets.pickModel(cur.providerId, cur.visionModel, r.models)
-                                        }
-                                        pickedMain = main
-                                        pickedVision = vision
-                                        cur.copy(fetchedModels = r.models, model = main, visionModel = vision)
-                                    }
-                                    fetchMsg = "已获取 ${r.models.size} 个可用模型，已配对模型：$pickedMain" +
-                                        if (pickedVision.isNotBlank() && pickedVision != pickedMain) " / 视觉：$pickedVision" else ""
-                                }
-                                is LlmClient.ModelsResult.Err -> fetchMsg = r.message
-                            }
-                            fetching = false
-                        }
+                        TextButton(onClick = { failed = !settingsStore.setDefaultProfile(profile.id) },
+                            modifier = Modifier.weight(1f)) { Text(tr("设为默认")) }
                     }
-                },
-                enabled = !fetching,
-            ) { Text(if (fetching) "获取中…" else "获取模型列表") }
+                    TextButton(onClick = { failed = false; adding = profile }, modifier = Modifier.weight(1f)) {
+                        Text(tr("以此添加"))
+                    }
+                    TextButton(onClick = { deleting = profile }) { Text(tr("删除"), color = Color(0xFFC0392B)) }
+                }
+            }
         }
-        if (hasApiKey) {
-            Text("API Key 已配置（出于安全不回显）", fontSize = 12.sp, color = JasmineGreen)
-        } else {
-            Text("尚未配置 API Key", fontSize = 12.sp, color = Color(0xFF8A9A93))
-        }
-        saveStatus?.let {
-            Text(it, fontSize = 12.sp, color = if (saveOk == true) JasmineGreen else Color(0xFFC0392B))
-        }
-        fetchMsg?.let { Text(it, fontSize = 12.sp, color = Color(0xFF5B776A)) }
-
-        SectionTitle("模型")
-        OutlinedTextField(
-            value = settings.model,
-            onValueChange = { v -> settingsStore.update { it.copy(model = v.trim()) } },
-            label = { Text("对话 / 查词 / 解题模型") },
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-        )
-        if (candidates.isNotEmpty()) {
-            ChipRow(
-                labels = candidates,
-                selected = settings.model,
-                onPick = { name -> settingsStore.update { it.copy(model = name) } },
-            )
-        }
-        OutlinedTextField(
-            value = settings.visionModel,
-            onValueChange = { v -> settingsStore.update { it.copy(visionModel = v.trim()) } },
-            label = { Text("解题视觉模型（留空则使用上面的模型）") },
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-        )
-        if (candidates.isNotEmpty()) {
-            ChipRow(
-                labels = candidates,
-                selected = settings.visionModel,
-                onPick = { name -> settingsStore.update { it.copy(visionModel = name) } },
-            )
-        }
-        Text("模型芯片优先显示服务商「获取模型列表」返回的真实模型；未获取时显示预设。DeepSeek 官方可用模型为 deepseek-flash（多模态）与 deepseek-v4-pro；旧版失效模型名会自动迁移到 deepseek-flash。截图解题需选择支持图片输入的多模态模型。",
-            fontSize = 11.sp, color = Color(0xFF8A9A93))
-        SectionTitle("思考强度")
-        ChipRow(
-            labels = Prompts.THINKING_LEVELS.map { Prompts.thinkingLabel(it) },
-            selected = Prompts.thinkingLabel(settings.thinkingMode),
-            onPick = { label ->
-                val id = Prompts.THINKING_LEVELS.firstOrNull { Prompts.thinkingLabel(it) == label }
-                if (id != null) settingsStore.update { it.copy(thinkingMode = id) }
+    }
+    deleting?.let { profile ->
+        val next = settings.modelProfiles.firstOrNull { it.id != profile.id }
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text(tr("删除模型配置？")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(profile.displayName, fontWeight = FontWeight.SemiBold)
+                    Text(tr("使用此配置的对话将保留历史记录，继续发送前需要重新选择模型。"))
+                    if (profile.id == settings.defaultProfileId) {
+                        Text(if (next == null) tr("删除后将没有可用的模型配置。")
+                            else tr("新的默认配置") + " · " + next.displayName)
+                    }
+                }
             },
+            confirmButton = {
+                TextButton(onClick = {
+                    failed = !settingsStore.deleteModelProfile(profile.id)
+                    deleting = null
+                }) { Text(tr("删除"), color = Color(0xFFC0392B)) }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(tr("取消")) } },
         )
-        Text(
-            "${Prompts.thinkingHint(settings.thinkingMode)} 自动档：解题用高档，查词和日常聊天用低档；关闭档最快但复杂题准确率会下降，高档最稳但更慢。",
-            fontSize = 11.sp, color = Color(0xFF6B877A),
-        )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = {
-                val ok = settingsStore.saveCurrentProfile()
-                saveStatus = if (ok) "已保存当前服务商的模型配置（${preset.name}）" else "保存失败，请重试"
-                saveOk = ok
-            }) { Text("保存模型配置") }
-            Text("已选服务商：${preset.name}", fontSize = 11.sp, color = Color(0xFF6B877A))
-        }
-
     }
 }
 
+/** 只有显式添加才会写入。草稿与请求仅在此页面存活，密钥不进 ModelProfile 或 SavedState。 */
+@Composable
+private fun ModelProfileEditor(settingsStore: SettingsStore, start: ModelProfile, onSaved: () -> Unit) {
+    val reuse = start.id.isNotEmpty()
+    var draft by remember { mutableStateOf(start.copy(id = "", name = "", model = "", visionModel = "")) }
+    var keyInput by remember { mutableStateOf("") }
+    var models by remember { mutableStateOf(emptyList<String>()) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    var request by remember { mutableStateOf<Job?>(null) }
+
+    fun resetConnection(next: ModelProfile, key: String = "") {
+        request?.cancel()
+        request = null
+        models = emptyList()
+        problem = null
+        draft = next.copy(model = "", visionModel = "")
+        keyInput = key
+    }
+
+    fun connectionKey(): String {
+        if (!reuse) return settingsStore.normalizeApiKey(keyInput)
+        // 只允许原配置的完整连接复用密钥；删除后不可回退到其他服务商或默认密钥。
+        if (start !in settingsStore.settings.value.modelProfiles || draft.providerId != start.providerId ||
+            draft.apiProtocol != start.apiProtocol || draft.apiBase != start.apiBase) return ""
+        return settingsStore.profileKey(start.id)
+    }
+
+    fun fetch() {
+        resetConnection(draft, keyInput)
+        val endpoint = draft.apiBase.trim()
+        val protocol = ApiProtocol.fromId(draft.apiProtocol)
+        val url = runCatching { URI(endpoint) }.getOrNull()
+        if (url == null || !url.scheme.equals("https", true) || url.host.isNullOrBlank() ||
+            url.userInfo != null || url.query != null || url.fragment != null) {
+            problem = "请填写不含凭据、查询参数或片段的 HTTPS 地址"
+            return
+        }
+        val key = connectionKey()
+        if (settingsStore.validateApiKey(key) != null) {
+            problem = if (reuse) "原配置的密钥不可用，请返回并添加新连接" else "请检查 API Key 是否完整且格式正确"
+            return
+        }
+        request = scope.launch {
+            val result = LlmClient.listModels(protocol, endpoint, key)
+            // 即使旧网络请求未及时中断，也不能在切换连接后恢复旧结果。
+            ensureActive()
+            request = null
+            // 不回显可能含有凭据的服务端错误、请求 URL 或异常原文。
+            models = (result as? LlmClient.ModelsResult.Ok)?.models.orEmpty()
+                .map { it.trim() }.filter { it.isNotEmpty() && !it.contains(key) }.distinct()
+            if (models.isEmpty()) problem = "未获取到模型，请检查网络、协议、地址和 API Key 后重试"
+        }
+    }
+
+    OutlinedTextField(
+        value = draft.name, onValueChange = { draft = draft.copy(name = it) },
+        label = { Text(tr("配置名称（必填）")) }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+    )
+    if (reuse) {
+        SectionTitle(tr("复用连接"))
+        Text(start.displayName, fontWeight = FontWeight.SemiBold)
+        Text(tr("沿用此配置的服务商、协议、地址和密钥。请重新获取并选择模型。"),
+            color = Color(0xFF5B776A), fontSize = 12.sp)
+    } else {
+        val preset = ProviderPresets.find(draft.providerId)
+        SectionTitle(tr("模型服务商"))
+        ChipRow(ProviderPresets.all.map { tr(it.name) }, tr(preset.name)) { label ->
+            val selected = ProviderPresets.all.first { tr(it.name) == label }
+            if (selected.id != draft.providerId) resetConnection(newProfile(selected.id).copy(name = draft.name))
+        }
+        SectionTitle(tr("接口协议"))
+        ChipRow(ApiProtocol.entries.map { tr(it.label) }, tr(ApiProtocol.fromId(draft.apiProtocol).label)) { label ->
+            val protocol = ApiProtocol.entries.first { tr(it.label) == label }
+            if (protocol.name != draft.apiProtocol) resetConnection(draft.copy(apiProtocol = protocol.name))
+        }
+        OutlinedTextField(
+            value = draft.apiBase, onValueChange = { resetConnection(draft.copy(apiBase = it)) },
+            label = { Text(tr("API Base 地址")) }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        )
+        OutlinedTextField(
+            value = keyInput, onValueChange = { resetConnection(draft, it) },
+            label = { Text(tr("API Key（仅本地加密保存）")) },
+            placeholder = { Text(preset.keyHint, fontSize = 12.sp) },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier.fillMaxWidth(), singleLine = true,
+        )
+    }
+    OutlinedButton(
+        onClick = { fetch() }, enabled = request == null && draft.apiBase.isNotBlank() && (reuse || keyInput.isNotBlank()),
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text(tr(if (request == null) "获取模型列表" else "获取中…")) }
+    problem?.let { Text(tr(it), fontSize = 13.sp, color = Color(0xFFC0392B)) }
+    if (models.isNotEmpty()) {
+        ModelPicker(tr("对话 / 查词 / 解题模型"), models, draft.model) { draft = draft.copy(model = it) }
+        ModelPicker(tr("解题视觉模型"), models, draft.visionModel, allowSame = true) {
+            draft = draft.copy(visionModel = it)
+        }
+        Text(tr("截图解题需要支持图片输入的模型。"), color = Color(0xFF5B776A), fontSize = 12.sp)
+        Button(
+            onClick = {
+                val key = connectionKey()
+                val profile = draft.copy(name = draft.name.trim(), apiBase = draft.apiBase.trim())
+                if (profile.name.isBlank() || profile.model !in models ||
+                    (profile.visionModel.isNotEmpty() && profile.visionModel !in models)) return@Button
+                if (key.isNotBlank() && settingsStore.addModelProfile(profile, key)) {
+                    keyInput = ""
+                    onSaved()
+                } else {
+                    problem = "保存失败，请检查密钥和本地加密存储后重试"
+                }
+            },
+            enabled = draft.name.isNotBlank() && draft.model.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = JasmineGreen),
+        ) { Text(tr("添加模型配置")) }
+    }
+}
+
+/** 大列表只在有界弹窗里懒加载；输入框只过滤选项，不能提交任意 ID。 */
+@Composable
+private fun ModelPicker(
+    title: String, models: List<String>, selected: String, allowSame: Boolean = false, onPick: (String) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    SectionTitle(title)
+    OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+        Text(selected.ifBlank { tr(if (allowSame) "同对话模型" else "选择模型") })
+    }
+    if (!open) return
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(models, query) {
+        val term = query.trim()
+        if (term.isEmpty()) models else models.filter { it.contains(term, ignoreCase = true) }
+    }
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(title) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    label = { Text(tr("搜索模型") + " · ${filtered.size}/${models.size}") },
+                )
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                    if (allowSame) item {
+                        TextButton(onClick = { open = false; onPick("") }, modifier = Modifier.fillMaxWidth()) {
+                            Text(tr("同对话模型"))
+                        }
+                    }
+                    if (filtered.isEmpty()) item { Text(tr("没有匹配的模型"), Modifier.padding(12.dp)) }
+                    items(filtered, key = { it }) { model ->
+                        Text(
+                            (if (model == selected) "✓ " else "") + model,
+                            modifier = Modifier.fillMaxWidth().clickable { open = false; onPick(model) }
+                                .padding(horizontal = 8.dp, vertical = 14.dp),
+                            color = if (model == selected) JasmineGreen else Color(0xFF1B3A2F),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text(tr("取消")) } },
+    )
+}
 
 @Composable
 private fun CaptureSettingsPage(settingsStore: SettingsStore) {

@@ -27,7 +27,7 @@ class AppContainer(context: Context) {
     val settings = SettingsStore(context)
     val skins = SkinLibraryStore(context, settings, CubismBackend.available)
     val personas = PersonaStore(context)
-    val chats = ChatStore(context)
+    val chats = ChatStore(context.filesDir, settings::current)
     val bus = AppBus()
 }
 
@@ -45,10 +45,15 @@ class AppBus {
 
         // 新链路：全浮窗桌宠对话 + 水滴二选一
         object OpenPetChat : Event()
-        data class PetSend(val text: String, val mode: String = "pet", val sessionId: String? = null) : Event()
-        data class PetReply(val text: String, val ok: Boolean, val mode: String = "pet") : Event()
+        data class PetSend(
+            val text: String, val mode: String = "pet", val sessionId: String? = null,
+            val modelProfileId: String? = null, val thinkingMode: String? = null,
+        ) : Event()
+        data class PetReply(
+            val text: String, val ok: Boolean, val mode: String = "pet", val sessionId: String? = null,
+        ) : Event()
         /** 桌宠对话流式增量（已生成全文，用于即时显示，不必等思考结束） */
-        data class PetDelta(val text: String, val mode: String = "pet") : Event()
+        data class PetDelta(val text: String, val mode: String = "pet", val sessionId: String? = null) : Event()
         /** 框选完成：携带裁剪区域位图，交给浮窗弹水滴 */
         data class RegionCaptured(val bitmap: Bitmap, val ocrText: String?) : Event()
         /** 用户点选水滴：WORD=查词，SOLVE=解题（视觉模型） */

@@ -250,7 +250,6 @@ class MainActivity : ComponentActivity() {
                                     4 -> SettingsScreen(
                                         settingsStore = container.settings,
                                         skinLibraryStore = container.skins,
-                                        onApiKeyChange = { key -> container.settings.setApiKey(key) },
                                         onOpenSystemSettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                                     )
                                 }

@@ -44,8 +44,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -70,7 +72,9 @@ import com.molidx.capture.CapturePermissionActivity
 import com.molidx.capture.CaptureService
 import com.molidx.data.ChatMessage
 import com.molidx.data.ChatSession
+import com.molidx.data.ChatStore
 import com.molidx.data.SettingsStore
+import com.molidx.data.selectedProfile
 import com.molidx.shared.Prompts
 import com.molidx.shared.SolveResultParser
 import com.molidx.ui.AppLanguage
@@ -82,12 +86,16 @@ import com.molidx.ui.blendColor
 import com.molidx.ui.panelBackground
 import com.molidx.ui.tr
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.IOException
 import kotlin.math.roundToInt
 
 /**
@@ -125,11 +133,11 @@ class JasmineOverlayService : Service() {
     /** 浮窗 ComposeView → 生命周期宿主（移除视图时销毁，防泄漏与组合崩溃） */
     private val overlayOwners = mutableMapOf<View, OverlayLifecycleOwner>()
 
-    private val chatMessages = mutableStateListOf<ChatMessage>()
     private val personaName = mutableStateOf("茉莉 · 桌宠搭子")
-    private val chatBusy = mutableStateOf(false)
-    private val chatStreaming = mutableStateOf("")
-    private val thinkingMode = mutableStateOf(Prompts.THINKING_AUTO)
+    // 有条目即该会话仍在排队/生成，空串表示正在等待首个增量。
+    private val chatStreams = mutableStateMapOf<String, String>()
+    private val chatEdits = Mutex()
+    private var pendingChatEdits by mutableStateOf(0)
     private val personaNames = mutableStateListOf<String>()
     private val personaIds = mutableStateListOf<String>()
     private val resultTitle = mutableStateOf("")
@@ -137,8 +145,8 @@ class JasmineOverlayService : Service() {
     private val resultDark = mutableStateOf(false)
     private val wordCandidates = mutableStateListOf<String>()
     private val wordFullText = mutableStateOf("")
-    private val chatSessions = mutableStateListOf<ChatSession>()
-    private val activeSessionState = mutableStateOf<String?>(null)
+    private var chatSessions by mutableStateOf<List<ChatSession>>(emptyList())
+    private var activeSessionId by mutableStateOf<String?>(null)
     /** 最近一次框选结果（由 RegionCaptured 事件携带，避免静态 pending 被覆盖） */
     private var currentRegionBitmap: android.graphics.Bitmap? = null
     private var currentRegionOcr: String? = null
@@ -181,10 +189,8 @@ class JasmineOverlayService : Service() {
                 personaPickerView?.alpha = s.panelAlpha
                 dropletView?.alpha = s.panelAlpha
                 resultDark.value = s.darkMode
-                thinkingMode.value = s.thinkingMode
                 refreshPersonaName()
                 if (resultView != null) resultView?.setContent { OverlaySelectionToolbar { resultContentFull() } }
-                if (chatView != null) chatView?.setContent { OverlaySelectionToolbar { petChatContent() } }
                 if (wordView != null) wordView?.setContent {
                     OverlaySelectionToolbar {
                         wordCandidateContent(
@@ -215,19 +221,25 @@ class JasmineOverlayService : Service() {
                         openPetChat()
                     }
                     is AppBus.Event.PetReply -> {
-                        chatBusy.value = event.text == LOADING_TEXT
-                        chatStreaming.value = ""
-                        if (!event.ok || chatBusy.value) jasmineView.say("")
-                        else jasmineView.reply(event.text)
-                        if (!chatBusy.value) {
-                            reloadChatMessages()
+                        val id = event.sessionId ?: return@collect
+                        if (id !in chatStreams) return@collect
+                        val loading = event.ok && event.text == LOADING_TEXT
+                        if (!loading) {
+                            chatStreams.remove(id)
+                            editChat { session(id)?.let { replaceSession(it) } }
+                        }
+                        if (id != activeSessionId) return@collect
+                        if (!event.ok || loading) jasmineView.say("") else jasmineView.reply(event.text)
+                        if (!loading) {
                             if (event.ok) Haptics.done(this@JasmineOverlayService)
                             if (state != JasmineState.PET_CHAT) showResult("茉莉", event.text)
                         }
                     }
                     is AppBus.Event.PetDelta -> {
-                        chatStreaming.value = event.text
-                        jasmineView.reply(event.text)
+                        val id = event.sessionId ?: return@collect
+                        if (id !in chatStreams) return@collect
+                        chatStreams[id] = event.text
+                        if (id == activeSessionId) jasmineView.reply(event.text)
                     }
                     is AppBus.Event.RegionCaptured -> {
                         // 以事件携带的图片为准，避免连续框选时静态字段被下一次截图覆盖
@@ -529,91 +541,126 @@ class JasmineOverlayService : Service() {
 
     @Composable
     private fun petChatContent() {
+        val s by settings.settings.collectAsState()
+        val active = chatSessions.firstOrNull { it.id == activeSessionId }
+        val partial = active?.let { chatStreams[it.id] }
         PetChatPanel(
-            messages = chatMessages,
+            messages = active?.messages?.takeLast(40).orEmpty(),
             personaName = personaName.value,
-            busy = chatBusy.value,
-            streaming = chatStreaming.value,
-            thinkingMode = thinkingMode.value,
-            darkMode = settings.current().darkMode,
-            overlayBackground = settings.current().overlayBackground,
-            overlayColor = settings.current().effectiveOverlayColor,
-            overlayFontScale = settings.current().overlayFontScale,
-            overlayFontFamily = settings.current().overlayFontFamily,
-            overlayFontWeight = settings.current().overlayFontWeight,
+            busy = partial != null,
+            streaming = partial.orEmpty(),
+            thinkingMode = Prompts.normalizeThinking(active?.thinkingMode),
+            profiles = s.modelProfiles,
+            selectedProfile = active?.selectedProfile(s.modelProfiles),
+            ready = active != null && pendingChatEdits == 0,
+            darkMode = s.darkMode,
+            overlayBackground = s.overlayBackground,
+            overlayColor = s.effectiveOverlayColor,
+            overlayFontScale = s.overlayFontScale,
+            overlayFontFamily = s.overlayFontFamily,
+            overlayFontWeight = s.overlayFontWeight,
             onCopyMessage = { text ->
                 Haptics.tap(this@JasmineOverlayService)
                 copyPlainText(text, "聊天消息")
             },
-            onSend = { text ->
-                petIdle.notice()
-                jasmineView.say("")
-                // 立即把用户消息放进对话流并进入「正在想」状态，不等模型返回
-                chatMessages.add(
-                    ChatMessage(
-                        role = "user",
-                        content = text,
-                        mode = "pet",
-                        personaId = settings.current().activePersonaId,
-                    )
-                )
-                chatBusy.value = true
-                chatStreaming.value = ""
-                bus.emit(AppBus.Event.PetSend(text, "pet", bus.activeSessionId.value))
-            },
+            onSend = { text -> sendPetMessage(active, text) },
             sessions = chatSessions,
-            activeSessionId = activeSessionState.value,
+            activeSessionId = active?.id,
             onClose = { Haptics.tap(this); hideChat() },
             onSwitchPersona = { showPersonaPicker() },
-            onPickThinking = { id ->
-                settings.update { it.copy(thinkingMode = id) }
-                Toast.makeText(this@JasmineOverlayService, "思考强度：${Prompts.thinkingLabel(id)}", Toast.LENGTH_SHORT).show()
-            },
+            onPickProfile = { id -> active?.let { pickChoice(it.id, modelProfileId = id) } },
+            onPickThinking = { id -> active?.let { pickChoice(it.id, thinkingMode = id) } },
             onNewChat = {
-                scope.launch {
-                    val container = MainApp.container(this@JasmineOverlayService)
-                    val session = container.chats.create(container.settings.current().activePersonaId)
-                    bus.setActiveSession(session.id)
-                    reloadChatMessages()
-                }
+                val defaults = settings.current()
+                reloadChatMessages { create(defaults.activePersonaId, defaults).id }
             },
-            onSelectSession = { id ->
-                bus.setActiveSession(id)
-                reloadChatMessages()
-            },
+            onSelectSession = { id -> reloadChatMessages { id } },
             onDeleteSession = { id ->
-                scope.launch {
-                    val container = MainApp.container(this@JasmineOverlayService)
-                    container.chats.delete(id)
-                    if (bus.activeSessionId.value == id) bus.setActiveSession(null)
-                    reloadChatMessages()
+                reloadChatMessages {
+                    delete(id)
+                    chatStreams.remove(id)
+                    activeSessionId.takeUnless { it == id }
                 }
             },
             onClearMessages = {
-                scope.launch {
-                    val container = MainApp.container(this@JasmineOverlayService)
-                    val sid = bus.activeSessionId.value
-                        ?: container.chats.activeOrDefault(null).id
-                    container.chats.clearMessages(sid)
-                    reloadChatMessages()
-                }
+                if (active != null && active.id !in chatStreams) {
+                    reloadChatMessages { clearMessages(active.id); activeSessionId }
+                } else chatNotice("请等当前回复结束再清空")
             },
             onMoveBy = { dx, dy -> movePanel(chatView, chatParams, dx, dy) },
             onResizeBy = { dx, dy -> resizePanel(chatView, chatParams, dx, dy, sizeDp(240), sizeDp(240)) },
         )
     }
 
-    private fun reloadChatMessages() {
-        scope.launch {
-            val container = MainApp.container(this@JasmineOverlayService)
-            val session = container.chats.activeOrDefault(bus.activeSessionId.value)
-            bus.setActiveSession(session.id)
-            activeSessionState.value = session.id
-            chatSessions.clear()
-            chatSessions.addAll(container.chats.sessions())
-            chatMessages.clear()
-            chatMessages.addAll(session.messages.takeLast(40))
+    private fun sendPetMessage(active: ChatSession?, text: String): Boolean {
+        // 键盘发送和按钮都要校验当前画面，不能把旧画面的输入交给刚切换的会话。
+        if (active == null || pendingChatEdits != 0 || active.id != activeSessionId ||
+            active.id in chatStreams || chatSessions.none { it == active }) return false
+        val s = settings.current()
+        val profile = active.selectedProfile(s.modelProfiles)
+        if (profile == null) {
+            chatNotice(if (s.modelProfiles.isEmpty()) "请先在应用设置中添加模型配置" else "请为此会话重新选择模型配置")
+            return false
         }
+        val request = AppBus.Event.PetSend(
+            text = text, sessionId = active.id, modelProfileId = profile.id,
+            thinkingMode = Prompts.normalizeThinking(active.thinkingMode),
+        )
+        petIdle.notice()
+        jasmineView.say("")
+        val user = ChatMessage(content = text, personaId = s.activePersonaId)
+        replaceSession(active.copy(messages = active.messages + user))
+        chatStreams[active.id] = ""
+        bus.emit(request)
+        return true
+    }
+
+    private fun pickChoice(id: String, modelProfileId: String? = null, thinkingMode: String? = null) {
+        if (id != activeSessionId) return
+        editChat {
+            val saved = updateChoice(id, modelProfileId, thinkingMode)
+            val displayed = chatSessions.firstOrNull { it.id == id }
+            if (saved == null || displayed == null) {
+                chatNotice("会话或配置已失效，请重新选择")
+            } else {
+                // 不覆盖还在排队、尚未落盘的本地发送气泡。
+                replaceSession(displayed.copy(modelProfileId = saved.modelProfileId, thinkingMode = saved.thinkingMode))
+            }
+        }
+    }
+
+    private fun replaceSession(session: ChatSession) {
+        chatSessions = chatSessions.map { if (it.id == session.id) session else it }.sortedByDescending { it.updatedAt }
+    }
+
+    /** 所有浮窗读写按操作顺序完成，慢查询不可在用户切换后再改回原会话。 */
+    private fun editChat(action: suspend ChatStore.() -> Unit) {
+        pendingChatEdits++
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                chatEdits.withLock { MainApp.container(this@JasmineOverlayService).chats.action() }
+            } catch (_: IOException) {
+                chatNotice("读写本地会话失败，请重试")
+            } finally {
+                pendingChatEdits--
+            }
+        }
+    }
+
+    private fun reloadChatMessages(select: suspend ChatStore.() -> String? = { bus.activeSessionId.value }) {
+        editChat {
+            val requested = select()
+            val all = sessions()
+            val selected = all.firstOrNull { it.id == requested } ?: all.firstOrNull() ?: activeOrDefault(null)
+            if (activeSessionId != selected.id) jasmineView.say("")
+            chatSessions = all.ifEmpty { listOf(selected) }
+            activeSessionId = selected.id
+            bus.setActiveSession(selected.id)
+        }
+    }
+
+    private fun chatNotice(text: String) {
+        Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
     }
 
     /** 浮窗内人格快速切换（DIY 编辑在 App 内完成） */
@@ -681,7 +728,6 @@ class JasmineOverlayService : Service() {
         settings.update { it.copy(activePersonaId = id) }
         refreshPersonaName()
         hidePersonaPicker()
-        chatView?.setContent { OverlaySelectionToolbar { petChatContent() } }
     }
 
     @SuppressLint("InflateParams")
