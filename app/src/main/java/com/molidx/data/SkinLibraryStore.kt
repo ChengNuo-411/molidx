@@ -2,6 +2,7 @@ package com.molidx.data
 
 import android.content.Context
 import android.os.StatFs
+import com.molidx.overlay.BuiltinModel
 import com.molidx.overlay.CubismBackend
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +34,7 @@ data class SkinEntry(
 
     // 内置名随版本更新，不能用旧库存中缓存的名称判断皮肤身份。
     fun displayName(coreAvailable: Boolean): String = when (id) {
+        SkinLibrary.BUILTIN_JASMINE -> SkinLibrary.JASMINE_NAME
         SkinLibrary.BUILTIN_CLASSIC -> SkinLibrary.CLASSIC_NAME
         SkinLibrary.BUILTIN_DEW -> if (coreAvailable) "Live2D · 露铃" else "网格 · 露铃"
         else -> name
@@ -42,14 +44,36 @@ data class SkinEntry(
 }
 
 data class SkinLibrary(
-    val schemaVersion: Int = 1,
-    val currentSkinId: String = BUILTIN_CLASSIC,
+    val schemaVersion: Int = CURRENT_SCHEMA,
+    val currentSkinId: String = BUILTIN_JASMINE,
     val skins: List<SkinEntry> = emptyList(),
     val quotaBytes: Long = DEFAULT_QUOTA_BYTES,
     val legacyMigrationComplete: Boolean = false,
 ) {
     fun entry(id: String): SkinEntry? = skins.firstOrNull { it.id == id }
+
+    internal fun withoutImport(id: String): SkinLibrary {
+        require(entry(id)?.isBuiltin == false)
+        return copy(
+            currentSkinId = if (currentSkinId == id) BUILTIN_JASMINE else currentSkinId,
+            skins = skins.filterNot { it.id == id },
+        )
+    }
+
+    internal fun applyTo(old: Settings, coreAvailable: Boolean): Settings {
+        val requested = entry(currentSkinId) ?: entry(BUILTIN_JASMINE)!!
+        val effective = if (requested.requiresCore && !coreAvailable) entry(BUILTIN_LAYERED)!! else requested
+        return old.copy(
+            dynamicSkin = effective.id != BUILTIN_CLASSIC,
+            petModel = effective.renderModel,
+            importedPet = requested.fileName.takeIf { requested.requiresCore } ?: old.importedPet,
+        )
+    }
+
     companion object {
+        const val CURRENT_SCHEMA = 2
+        const val BUILTIN_JASMINE = "builtin:jasmine-model"
+        const val JASMINE_NAME = "Live2D · 小茉莉"
         const val BUILTIN_CLASSIC = "builtin:classic"
         const val CLASSIC_NAME = "经典·小茉莉--初代皮肤"
         const val BUILTIN_LAYERED = "builtin:dew-layered"
@@ -96,11 +120,11 @@ internal object SkinLibraryCodec {
         }.distinctBy { it.id }
         SkinLibrary(
             schemaVersion = root.optInt("schemaVersion", 1).coerceAtLeast(1),
-            currentSkinId = root.optString("currentSkinId", SkinLibrary.BUILTIN_CLASSIC), skins = skins,
+            currentSkinId = root.optString("currentSkinId", ""), skins = skins,
             quotaBytes = root.optLong("quotaBytes", SkinLibrary.DEFAULT_QUOTA_BYTES).coerceIn(16L * 1024 * 1024, 4L * 1024 * 1024 * 1024),
             legacyMigrationComplete = root.optBoolean("legacyMigrationComplete", false),
         )
-    }.getOrElse { SkinLibrary() }
+    }.getOrElse { SkinLibrary(currentSkinId = "") }
 }
 
 sealed class SkinInstallResult {
@@ -148,8 +172,7 @@ class SkinLibraryStore(
     fun remove(id: String): Boolean = synchronized(lock) {
         val current = _library.value; val entry = current.entry(id) ?: return false
         if (entry.isBuiltin) return false
-        val fallback = if (current.currentSkinId == id) SkinLibrary.BUILTIN_CLASSIC else current.currentSkinId
-        val next = current.copy(currentSkinId = fallback, skins = current.skins.filterNot { it.id == id })
+        val next = current.withoutImport(id)
         if (!persist(next)) return false
         val file = File(appContext.filesDir, entry.fileName)
         if (entry.fileName.isNotBlank() && file.exists() && !file.delete()) { persist(current); return false }
@@ -185,48 +208,14 @@ class SkinLibraryStore(
 
     private fun loadAndMigrate(): SkinLibrary = synchronized(lock) {
         val raw = if (libraryFile.isFile) runCatching { libraryFile.readText() }.getOrNull() else null
-        val loaded = raw?.let { SkinLibraryCodec.decode(it) } ?: SkinLibrary(); val skins = loaded.skins.toMutableList()
-        ensureBuiltins(skins); val legacy = settingsStore.current()
-        val legacyFile = legacy.importedPet.takeIf { isLegacyModelName(it) }?.let { File(appContext.filesDir, it) }
-        if (!loaded.legacyMigrationComplete && legacyFile?.isFile == true) {
-            val hash = sha256(legacyFile)
-            if (skins.none { it.contentHash == hash }) skins += SkinEntry(
-                id = "skin:$hash", name = "导入模型", type = SkinEntry.TYPE_LIVE2D,
-                renderModel = legacyFile.name, fileName = legacyFile.name, sizeBytes = legacyFile.length(),
-                importedAt = legacyFile.lastModified().takeIf { it > 0 } ?: System.currentTimeMillis(),
-                contentHash = hash, description = "从旧版本导入模型设置迁移",
-            )
-        }
-        val deduped = skins.distinctBy { it.id }; val legacyCurrent = resolveLegacyCurrent(legacy, deduped)
-        val currentId = loaded.currentSkinId.takeIf { id -> deduped.any { it.id == id } } ?: legacyCurrent
-        val next = loaded.copy(schemaVersion = 1, currentSkinId = currentId, skins = deduped, legacyMigrationComplete = true)
-        if (raw == null || SkinLibraryCodec.encode(loaded) != SkinLibraryCodec.encode(next)) persist(next)
+        val loaded = raw?.let { SkinLibraryCodec.decode(it) }
+        val next = migrateSkinLibrary(loaded, settingsStore.current(), appContext.filesDir)
+        if (loaded != next) persist(next)
         next
     }
 
-    private fun ensureBuiltins(skins: MutableList<SkinEntry>) {
-        listOf(
-            SkinEntry(SkinLibrary.BUILTIN_CLASSIC, SkinLibrary.CLASSIC_NAME, SkinEntry.TYPE_BUILTIN, ""),
-            SkinEntry(SkinLibrary.BUILTIN_LAYERED, "动态 · 露铃", SkinEntry.TYPE_BUILTIN, ""),
-            SkinEntry(SkinLibrary.BUILTIN_DEW, "Live2D · 露铃", SkinEntry.TYPE_BUILTIN, "dew"),
-        ).forEach { builtin -> if (skins.none { it.id == builtin.id }) skins.add(0, builtin) }
-    }
-
-    private fun resolveLegacyCurrent(settings: Settings, skins: List<SkinEntry>): String {
-        if (!settings.dynamicSkin) return SkinLibrary.BUILTIN_CLASSIC
-        if (settings.petModel.isBlank()) return SkinLibrary.BUILTIN_LAYERED
-        if (settings.petModel == "dew") return SkinLibrary.BUILTIN_DEW
-        return skins.firstOrNull { it.fileName == settings.petModel && it.requiresCore }?.id ?: SkinLibrary.BUILTIN_LAYERED
-    }
-
     private fun applyCurrentToSettings(library: SkinLibrary) {
-        val requested = library.entry(library.currentSkinId) ?: library.entry(SkinLibrary.BUILTIN_CLASSIC)!!
-        val effective = if (requested.requiresCore && !coreAvailable) library.entry(SkinLibrary.BUILTIN_LAYERED)!! else requested
-        settingsStore.update { old -> old.copy(
-            dynamicSkin = effective.id != SkinLibrary.BUILTIN_CLASSIC,
-            petModel = effective.renderModel,
-            importedPet = requested.fileName.takeIf { requested.requiresCore } ?: old.importedPet,
-        ) }
+        settingsStore.update { old -> library.applyTo(old, coreAvailable) }
     }
 
     private fun hasModelFile(entry: SkinEntry): Boolean = entry.fileName.isNotBlank() && isLegacyModelName(entry.fileName) && File(appContext.filesDir, entry.fileName).isFile
@@ -238,10 +227,50 @@ class SkinLibraryStore(
     }
     private fun cleanupStagingFiles() { appContext.filesDir.listFiles()?.filter { isStagingName(it.name) }?.forEach { it.delete() } }
     private fun isStagingName(name: String): Boolean = name.startsWith("pet-staging-") && name.endsWith(".zip")
-    private fun isLegacyModelName(name: String): Boolean = name.startsWith("pet-") && name.endsWith(".zip") && File(name).name == name && !name.contains('/') && !name.contains('\\')
-    private fun sha256(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input -> val buffer = ByteArray(64 * 1024); while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) } }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+/** If the inventory is missing, read the legacy selection before applying any defaults. */
+internal fun migrateSkinLibrary(saved: SkinLibrary?, legacy: Settings, filesDir: File): SkinLibrary {
+    val loaded = saved ?: SkinLibrary()
+    val builtins = listOf(
+        SkinEntry(SkinLibrary.BUILTIN_JASMINE, SkinLibrary.JASMINE_NAME, SkinEntry.TYPE_BUILTIN, BuiltinModel.JASMINE.key),
+        SkinEntry(SkinLibrary.BUILTIN_DEW, "Live2D · 露铃", SkinEntry.TYPE_BUILTIN, BuiltinModel.DEW.key),
+        SkinEntry(SkinLibrary.BUILTIN_LAYERED, "动态 · 露铃", SkinEntry.TYPE_BUILTIN, ""),
+        SkinEntry(SkinLibrary.BUILTIN_CLASSIC, SkinLibrary.CLASSIC_NAME, SkinEntry.TYPE_BUILTIN, ""),
+    )
+    val skins = (builtins + loaded.skins).distinctBy { it.id }.toMutableList()
+    if (!loaded.legacyMigrationComplete) {
+        // Some versions persisted only petModel. Prefer the active filename if both ZIPs match.
+        for (name in listOf(legacy.petModel, legacy.importedPet).distinct().filter(::isLegacyModelName)) {
+            val file = File(filesDir, name)
+            if (!file.isFile) continue
+            val hash = sha256(file)
+            if (skins.none { it.contentHash == hash || it.fileName == name }) skins += SkinEntry(
+                id = "skin:$hash", name = "导入模型", type = SkinEntry.TYPE_LIVE2D,
+                renderModel = name, fileName = name, sizeBytes = file.length(),
+                importedAt = file.lastModified().takeIf { it > 0 } ?: System.currentTimeMillis(),
+                contentHash = hash, description = "从旧版本导入模型设置迁移",
+            )
+        }
     }
+    val selected = saved?.currentSkinId?.takeIf { id -> skins.any { it.id == id } }
+    val current = when {
+        // Only v1 classic was the former default. A v2 classic is an explicit choice.
+        selected == SkinLibrary.BUILTIN_CLASSIC && loaded.schemaVersion < 2 -> SkinLibrary.BUILTIN_JASMINE
+        selected != null -> selected
+        !legacy.dynamicSkin -> SkinLibrary.BUILTIN_JASMINE
+        legacy.petModel.isBlank() -> SkinLibrary.BUILTIN_LAYERED
+        else -> skins.firstOrNull { it.renderModel == legacy.petModel }?.id ?: SkinLibrary.BUILTIN_LAYERED
+    }
+    return loaded.copy(
+        schemaVersion = maxOf(loaded.schemaVersion, SkinLibrary.CURRENT_SCHEMA),
+        currentSkinId = current, skins = skins, legacyMigrationComplete = true,
+    )
+}
+
+private fun isLegacyModelName(name: String): Boolean = name.startsWith("pet-") && name.endsWith(".zip") && File(name).name == name && !name.contains('/') && !name.contains('\\')
+private fun sha256(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input -> val buffer = ByteArray(64 * 1024); while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) } }
+    return digest.digest().joinToString("") { "%02x".format(it) }
 }

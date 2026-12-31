@@ -841,6 +841,7 @@ private fun SkinLibraryPage(library: SkinLibrary, store: SkinLibraryStore) {
                         Text(
                             when {
                                 unavailable -> "已保留；此轻量版需要官方 Cubism Core 才能运行"
+                                entry.id == SkinLibrary.BUILTIN_JASMINE && !CubismBackend.available -> "内置皮肤 · 网格渲染"
                                 entry.isBuiltin -> "内置皮肤"
                                 else -> "自制 Live2D · ${entry.sizeBytes / 1024} KiB"
                             },
@@ -864,7 +865,7 @@ private fun SkinLibraryPage(library: SkinLibrary, store: SkinLibraryStore) {
             onDismissRequest = { deleting = null },
             title = { Text("删除皮肤？") },
             text = {
-                val fallback = if (library.currentSkinId == entry.id) "将切回「${SkinLibrary.CLASSIC_NAME}」。" else ""
+                val fallback = if (library.currentSkinId == entry.id) "将切回「${SkinLibrary.JASMINE_NAME}」。" else ""
                 Text("将删除应用保存的「${store.displayName(entry)}」副本。$fallback")
             },
             confirmButton = { TextButton(onClick = { store.remove(entry.id); deleting = null }) { Text("删除") } },

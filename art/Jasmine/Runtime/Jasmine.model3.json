@@ -1,0 +1,97 @@
+{
+  "Version": 3,
+  "FileReferences": {
+    "Moc": "Jasmine.moc3",
+    "Textures": [
+      "Jasmine.2048/texture_00.png"
+    ],
+    "Physics": "Jasmine.physics3.json",
+    "DisplayInfo": "Jasmine.cdi3.json",
+    "Expressions": [
+      {
+        "Name": "Joy",
+        "File": "Jasmine.expressions/Joy.exp3.json"
+      },
+      {
+        "Name": "Shy",
+        "File": "Jasmine.expressions/Shy.exp3.json"
+      },
+      {
+        "Name": "Sleepy",
+        "File": "Jasmine.expressions/Sleepy.exp3.json"
+      },
+      {
+        "Name": "Wink",
+        "File": "Jasmine.expressions/Wink.exp3.json"
+      }
+    ],
+    "Motions": {
+      "Idle": [
+        {
+          "File": "Jasmine.motions/Idle.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.23
+        }
+      ],
+      "Hello": [
+        {
+          "File": "Jasmine.motions/Hello.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.23
+        }
+      ],
+      "Wink": [
+        {
+          "File": "Jasmine.motions/Wink.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.23
+        }
+      ],
+      "Shy": [
+        {
+          "File": "Jasmine.motions/Shy.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.23
+        }
+      ],
+      "Yawn": [
+        {
+          "File": "Jasmine.motions/Yawn.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.23
+        }
+      ],
+      "Rub": [
+        {
+          "File": "Jasmine.motions/Rub.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.23
+        }
+      ],
+      "Hum": [
+        {
+          "File": "Jasmine.motions/Hum.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.23
+        }
+      ]
+    }
+  },
+  "Groups": [
+    {
+      "Target": "Parameter",
+      "Name": "EyeBlink",
+      "Ids": [
+        "ParamEyeLOpen",
+        "ParamEyeROpen"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "LipSync",
+      "Ids": [
+        "ParamMouthOpenY"
+      ]
+    }
+  ]
+}

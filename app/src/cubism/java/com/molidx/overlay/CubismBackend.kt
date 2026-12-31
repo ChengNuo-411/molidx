@@ -14,6 +14,7 @@ import android.graphics.Shader
 import com.live2d.sdk.cubism.core.CubismMoc
 import com.live2d.sdk.cubism.core.CubismModel
 import com.live2d.sdk.cubism.core.Live2DCubismCore
+import org.json.JSONObject
 import java.io.File
 import kotlin.math.min
 
@@ -22,9 +23,14 @@ internal object CubismBackend {
     const val available = true
 
     fun load(context: Context, model: String): PetRenderer {
-        if (model == "dew") {
+        val builtin = BuiltinModel.fromKey(model)
+        if (builtin != null) {
             fun asset(name: String) = context.assets.open(name).use { it.readBytes() }
-            return create(asset("Dew.moc3"), listOf("Dew.2048/texture_00.png"), ::asset)
+            val refs = JSONObject(asset(builtin.manifest).toString(Charsets.UTF_8)).getJSONObject("FileReferences")
+            val textures = refs.getJSONArray("Textures")
+            val names = List(textures.length()) { textures.getString(it) }
+            val maxPixels = if (builtin == BuiltinModel.JASMINE) 16L * 1024 * 1024 else 8L * 1024 * 1024
+            return create(asset(refs.getString("Moc")), names, maxPixels, ::asset)
         }
         require(model.startsWith("pet-") && File(model).name == model)
         return ModelArchive(File(context.filesDir, model)).use { zip ->
@@ -32,7 +38,10 @@ internal object CubismBackend {
         }
     }
 
-    private fun create(bytes: ByteArray, names: List<String>, read: (String) -> ByteArray): PetRenderer {
+    private fun create(
+        bytes: ByteArray, names: List<String>, maxPixels: Long = 8L * 1024 * 1024,
+        read: (String) -> ByteArray,
+    ): PetRenderer {
         require(Live2DCubismCore.hasMocConsistency(bytes))
         val moc = requireNotNull(CubismMoc.instantiate(bytes))
         var model: CubismModel? = null
@@ -46,7 +55,7 @@ internal object CubismBackend {
                 BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
                 require(bounds.outMimeType == "image/png" && bounds.outWidth in 1..4096 && bounds.outHeight in 1..4096)
                 pixels += bounds.outWidth.toLong() * bounds.outHeight
-                require(pixels <= 8L * 1024 * 1024)
+                require(pixels <= maxPixels)
                 requireNotNull(BitmapFactory.decodeByteArray(data, 0, data.size))
             }
             return CorePet(moc, instance, textures)

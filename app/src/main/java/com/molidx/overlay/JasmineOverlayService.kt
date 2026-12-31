@@ -216,10 +216,10 @@ class JasmineOverlayService : Service() {
                     }
                     is AppBus.Event.PetReply -> {
                         chatBusy.value = event.text == LOADING_TEXT
-                        if (event.text == LOADING_TEXT) {
-                            chatStreaming.value = ""
-                        } else {
-                            chatStreaming.value = ""
+                        chatStreaming.value = ""
+                        if (!event.ok || chatBusy.value) jasmineView.say("")
+                        else jasmineView.reply(event.text)
+                        if (!chatBusy.value) {
                             reloadChatMessages()
                             if (event.ok) Haptics.done(this@JasmineOverlayService)
                             if (state != JasmineState.PET_CHAT) showResult("茉莉", event.text)
@@ -227,6 +227,7 @@ class JasmineOverlayService : Service() {
                     }
                     is AppBus.Event.PetDelta -> {
                         chatStreaming.value = event.text
+                        jasmineView.reply(event.text)
                     }
                     is AppBus.Event.RegionCaptured -> {
                         // 以事件携带的图片为准，避免连续框选时静态字段被下一次截图覆盖
@@ -546,6 +547,7 @@ class JasmineOverlayService : Service() {
             },
             onSend = { text ->
                 petIdle.notice()
+                jasmineView.say("")
                 // 立即把用户消息放进对话流并进入「正在想」状态，不等模型返回
                 chatMessages.add(
                     ChatMessage(
