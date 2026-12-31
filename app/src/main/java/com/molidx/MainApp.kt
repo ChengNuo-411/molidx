@@ -14,6 +14,7 @@ import com.molidx.data.SkinLibraryStore
 import com.molidx.overlay.DropletMode
 import com.molidx.overlay.JasmineState
 import com.molidx.overlay.CubismBackend
+import com.molidx.ui.bi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -48,9 +49,11 @@ class AppBus {
         data class PetSend(
             val text: String, val mode: String = "pet", val sessionId: String? = null,
             val modelProfileId: String? = null, val thinkingMode: String? = null,
+            val contextK: Int? = null, val personaId: String? = null,
         ) : Event()
         data class PetReply(
             val text: String, val ok: Boolean, val mode: String = "pet", val sessionId: String? = null,
+            val loading: Boolean = false,
         ) : Event()
         /** 桌宠对话流式增量（已生成全文，用于即时显示，不必等思考结束） */
         data class PetDelta(val text: String, val mode: String = "pet", val sessionId: String? = null) : Event()
@@ -117,6 +120,7 @@ class MainApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        com.molidx.ui.AppLanguage = container.settings.current().language
         coordinator = ExplainCoordinator(
             container.bus, container.cardStore, container.settings,
             container.personas, container.chats,
@@ -131,14 +135,14 @@ class MainApp : Application() {
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_OVERLAY,
-                getString(R.string.channel_overlay),
+                bi(getString(R.string.channel_overlay), "Jasmine overlay"),
                 NotificationManager.IMPORTANCE_LOW,
-            ).apply { description = getString(R.string.overlay_notification_text) },
+            ).apply { description = bi(getString(R.string.overlay_notification_text), "Tap to open molidx settings") },
         )
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_CAPTURE,
-                getString(R.string.channel_capture),
+                bi(getString(R.string.channel_capture), "Screen capture"),
                 NotificationManager.IMPORTANCE_LOW,
             ),
         )

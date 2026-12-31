@@ -3,6 +3,8 @@ package com.molidx.data
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -67,6 +69,8 @@ class PersonaStore(context: android.content.Context) {
     private val gson = Gson()
     private val mutex = Mutex()
     private val listType = object : TypeToken<List<Persona>>() {}.type
+    private val _revision = MutableStateFlow(0L)
+    internal val revision = _revision.asStateFlow()
 
     suspend fun all(): List<Persona> = withContext(Dispatchers.IO) {
         mutex.withLock { PresetPersonas.all + loadCustomLocked() }
@@ -111,5 +115,6 @@ class PersonaStore(context: android.content.Context) {
             tmp.copyTo(file, overwrite = true)
             tmp.delete()
         }
+        _revision.value++
     }
 }

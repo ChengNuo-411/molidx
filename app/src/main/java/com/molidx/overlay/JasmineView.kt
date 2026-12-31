@@ -1,5 +1,6 @@
 package com.molidx.overlay
 
+import com.molidx.ui.bi
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
@@ -155,8 +156,8 @@ class JasmineView(context: Context) : View(context) {
                 tracks = animation
                 pending = null
                 if (CubismBackend.available && renderer is MeshPet) {
-                    val name = if (builtin == BuiltinModel.JASMINE) "小茉莉" else "露铃"
-                    android.widget.Toast.makeText(context, "模型无法载入，已回退到${name}网格", android.widget.Toast.LENGTH_SHORT).show()
+                    val name = if (builtin == BuiltinModel.JASMINE) bi("小茉莉", "Jasmine") else bi("露铃", "Dew")
+                    android.widget.Toast.makeText(context, bi("模型无法载入，已回退到${name}网格", "Model unavailable. Using the $name mesh."), android.widget.Toast.LENGTH_SHORT).show()
                 }
                 invalidate()
             } catch (e: CancellationException) {
@@ -166,7 +167,7 @@ class JasmineView(context: Context) : View(context) {
                 if (!loads.accepts(ticket)) return@launch
                 onPreviewFailure?.let { it(); return@launch }
                 ensurePetBitmaps()
-                android.widget.Toast.makeText(context, "模型加载失败，暂时显示初代小茉莉", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(context, bi("模型加载失败，暂时显示初代小茉莉", "Model unavailable. Showing classic Jasmine."), android.widget.Toast.LENGTH_SHORT).show()
                 invalidate()
             } finally {
                 pending?.close()

@@ -13,6 +13,9 @@ import com.molidx.overlay.DropletMode
 import com.molidx.shared.ApiProtocol
 import com.molidx.shared.Card
 import com.molidx.shared.ChatClient
+import com.molidx.shared.CHAT_FORMAT_SUFFIX
+import com.molidx.shared.ChatContext
+import com.molidx.ui.bi
 import com.molidx.shared.DeepSeekClient
 import com.molidx.shared.Prompts
 import com.molidx.shared.SolveAgent
@@ -54,13 +57,13 @@ internal suspend fun wordLookupResult(
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
-        return failure("本地文字识别失败，请重新框选后重试")
+        return failure(bi("本地文字识别失败，请重新框选后重试", "Text recognition failed. Select the area again."))
     }
     val text = lines.joinToString("\n")
-    if (text.isBlank()) return failure("未识别到选区文字，试试框选更清晰的文字")
+    if (text.isBlank()) return failure(bi("未识别到选区文字，试试框选更清晰的文字", "No text detected. Select a clearer area."))
 
     val terms = WordRanker.rankFromLines(lines, 8, lines.flatMap(segment))
-    if (terms.isEmpty()) return failure("已识别到文字，但没有可查询的词，请框选正文或单个词语")
+    if (terms.isEmpty()) return failure(bi("已识别到文字，但没有可查询的词，请框选正文或单个词语", "No terms found. Select a word or a passage."))
     return AppBus.Event.WordCandidates(terms, text)
 }
 
@@ -146,27 +149,39 @@ class ExplainCoordinator(
         chatMutex.withLock {
             val s = settings.current()
             val session = if (event.sessionId != null) {
-                chats.session(event.sessionId) ?: return@withLock fail("会话已删除，请新建对话", event.sessionId)
+                chats.session(event.sessionId) ?: return@withLock fail(bi("会话已删除，请新建对话", "Chat deleted. Start a new chat."), event.sessionId)
             } else {
                 chats.activeOrDefault(bus.activeSessionId.value).also { bus.setActiveSession(it.id) }
             }
             val route = resolveChatRoute(s, session, event)
-                ?: return@withLock fail("请为当前对话选择有效的模型配置", session.id)
+                ?: return@withLock fail(bi("请为当前对话选择有效的模型配置", "Choose a valid model profile for this chat."), session.id)
             val profile = route.profile
             val key = settings.profileKey(profile.id)
             if (settings.validateApiKey(key) != null) {
-                return@withLock fail("此配置的密钥不可用，请在设置中重新添加", session.id)
+                return@withLock fail(bi("此配置的密钥不可用，请在设置中重新添加", "Invalid key. Add the profile again in Settings."), session.id)
             }
-            val persona = personas.find(s.activePersonaId) ?: personas.all().first()
-            val updated = chats.appendIfPresent(session.id, ChatMessage(
+            val persona = personas.find(event.personaId ?: s.activePersonaId) ?: personas.all().first()
+            val system = persona.systemPrompt + CHAT_FORMAT_SUFFIX
+            // Use the same budget as the composer, including the selected model and the exact prompt.
+            val context = ChatContext(session.messages, system, event.contextK ?: s.contextK, profile.contextTokens)
+            val usage = context.usage(text)
+            if (usage.tooLong) return@withLock fail(bi(
+                "当前输入和人格提示已超过可用上下文，请缩短输入或调整配置。",
+                "The input and persona exceed the available context. Shorten the message or adjust your settings.",
+            ), session.id)
+            val history = context.request(text)
+            chats.appendIfPresent(session.id, ChatMessage(
                 role = "user", content = text, mode = mode, personaId = persona.id,
-            )) ?: return@withLock fail("会话已删除，请新建对话", session.id)
-            val history = updated.messages.takeLast(20).map { ChatClient.Msg(it.role, it.content) }
-            bus.emit(AppBus.Event.PetReply("茉莉正在想…", true, mode, session.id))
+            )) ?: return@withLock fail(bi("会话已删除，请新建对话", "Chat deleted. Start a new chat."), session.id)
+            if (usage.omitted > 0) bus.emit(AppBus.Event.Toast(bi(
+                "本次未发送最早的 ${usage.omitted} 条消息，本地记录仍保留。",
+                "${usage.omitted} earlier messages were left out of this request. Local history is unchanged.",
+            )))
+            bus.emit(AppBus.Event.PetReply("", true, mode, session.id, loading = true))
             val result = ChatClient.chat(
                 apiKey = key,
                 model = profile.model,
-                systemPrompt = persona.systemPrompt + CHAT_FORMAT_SUFFIX,
+                systemPrompt = system,
                 history = history,
                 apiBase = profile.apiBase,
                 protocol = ApiProtocol.fromId(profile.apiProtocol),
@@ -246,11 +261,6 @@ class ExplainCoordinator(
                 }
             }
         }
-    }
-
-    private companion object {
-        /** 桌宠聊天同样要求模型输出可渲染的公式，避免聊天里出现原始 LaTeX/$$ 文本 */
-        const val CHAT_FORMAT_SUFFIX = "\n\n排版要求：数学公式统一用 $$...$$ 包裹（行内公式也用 $$...$$），不要输出 Markdown 代码块、** 加粗、ASCII 字符画或 \\begin / \\end 环境。"
     }
 
     /** 评分并写回 SM-2 复习状态 */

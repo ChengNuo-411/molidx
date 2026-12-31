@@ -42,7 +42,7 @@ internal fun ImportSkin(store: SkinLibraryStore, report: (String) -> Unit) {
             var stage = previous?.stage
             try {
                 if (uri != null) {
-                    report("正在校验并试绘，完成前不会切换皮肤。")
+                    report(bi("正在校验并试绘，完成前不会切换皮肤。", "Validating and rendering. Your active skin won’t change until this succeeds."))
                     withContext(Dispatchers.IO) {
                         SkinLoad.serialized { stage = stageModel(context, uri) }
                     }
@@ -54,23 +54,23 @@ internal fun ImportSkin(store: SkinLibraryStore, report: (String) -> Unit) {
                         saveAsNew = previous != null && !replace)
                 }
                 report(when (result) {
-                    is SkinInstallResult.Added -> "已安装并切换：${result.entry.name}"
-                    is SkinInstallResult.Duplicate -> "内容相同，已保留原皮肤：${result.entry.name}"
-                    is SkinInstallResult.Failed -> result.message
+                    is SkinInstallResult.Added -> bi("已安装并切换：${result.entry.name}", "Installed and activated: ${result.entry.name}")
+                    is SkinInstallResult.Duplicate -> bi("内容相同，已保留原皮肤：${result.entry.name}", "Duplicate skin. Kept ${result.entry.name}.")
+                    is SkinInstallResult.Failed -> skinStatus(result.message)
                     is SkinInstallResult.Conflict -> {
                         pending = PendingSkin(name, result.entry)
                         stage = null
-                        "请选择如何处理同一标识的皮肤。"
+                        bi("请选择如何处理同一标识的皮肤。", "Choose how to handle the matching package ID.")
                     }
                 })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IllegalArgumentException) {
-                report(e.message ?: "模型格式不兼容，请检查清单和纹理。")
+                report(e.message?.let(::skinStatus) ?: bi("模型格式不兼容，请检查清单和纹理。", "Unsupported model. Check the manifest and textures."))
             } catch (_: Exception) {
-                report("无法读取模型，请检查 ZIP、可用空间和文件访问权限。")
+                report(bi("无法读取模型，请检查 ZIP、可用空间和文件访问权限。", "Could not read the model. Check the ZIP, free space and file permissions."))
             } catch (_: LinkageError) {
-                report("Core 无法加载，请检查是否为 ARM64 设备。")
+                report(bi("Core 无法加载，请检查是否为 ARM64 设备。", "Could not load Core. Make sure the device supports ARM64."))
             } finally {
                 stage?.let { store.discardStage(it) }
                 busy = false
@@ -82,21 +82,21 @@ internal fun ImportSkin(store: SkinLibraryStore, report: (String) -> Unit) {
     }
     OutlinedButton(enabled = !busy, onClick = {
         picker.launch(arrayOf("application/zip", "application/x-zip-compressed"))
-    }) { Text(if (busy) "处理中…" else "导入 Live2D ZIP") }
+    }) { Text(if (busy) bi("处理中…", "Working…") else bi("导入 Live2D ZIP", "Import Live2D ZIP")) }
     pending?.let { conflict ->
         fun discard() {
             store.discardStage(conflict.stage)
             pending = null
-            report("已取消，原皮肤未改变。")
+            report(bi("已取消，原皮肤未改变。", "Cancelled. Your original skin is unchanged."))
         }
         AlertDialog(
             onDismissRequest = ::discard,
-            title = { Text("已安装相同标识的皮肤") },
-            text = { Text("「${conflict.previous.name}」与新包标识相同。更新会替换应用里的旧副本，另存则保留两款。") },
-            confirmButton = { TextButton(onClick = { install(replace = true) }) { Text("更新") } },
+            title = { Text(bi("已安装相同标识的皮肤", "Matching package ID")) },
+            text = { Text(bi("「${conflict.previous.name}」与新包标识相同。更新会替换应用里的旧副本，另存则保留两款。", "“${conflict.previous.name}” has the same ID. Update replaces the app copy. Save as new keeps both.")) },
+            confirmButton = { TextButton(onClick = { install(replace = true) }) { Text(bi("更新", "Update")) } },
             dismissButton = { Row {
-                TextButton(onClick = ::discard) { Text("取消") }
-                TextButton(onClick = { install() }) { Text("另存") }
+                TextButton(onClick = ::discard) { Text(bi("取消", "Cancel")) }
+                TextButton(onClick = { install() }) { Text(bi("另存", "Save as new")) }
             } },
         )
     }
@@ -146,14 +146,14 @@ internal fun ExportSkin(entry: SkinEntry) {
                         clipData = ClipData.newRawUri("skin", uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    context.startActivity(Intent.createChooser(send, "分享皮肤"))
+                    context.startActivity(Intent.createChooser(send, bi("分享皮肤", "Share skin")))
                     temp = null // The recipient opens this file after the chooser returns.
-                    note = "已打开系统分享面板。"
-                } else note = "已导出皮肤 ZIP。"
+                    note = bi("已打开系统分享面板。", "Share sheet opened.")
+                } else note = bi("已导出皮肤 ZIP。", "Skin ZIP exported.")
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                note = "导出失败，请检查模型资源和目标位置。"
+                note = bi("导出失败，请检查模型资源和目标位置。", "Export failed. Check the assets and destination.")
             } finally {
                 temp?.delete()
                 busy = false
@@ -164,13 +164,13 @@ internal fun ExportSkin(entry: SkinEntry) {
         if (it != null) export(it)
     }
     Column {
-        SkinHint("只导出皮肤资源和公开资料，不含聊天和设置。请确认有权分享。")
+        SkinHint(bi("只导出皮肤资源和公开资料，不含聊天和设置。请确认有权分享。", "Only assets and public metadata are shared, never chats or settings. Make sure you have permission."))
         Row {
             TextButton(enabled = !busy, onClick = {
                 save.launch(entry.name.filter { it.isLetterOrDigit() || it in "-_ " }.take(60).ifBlank { "skin" } + ".zip")
-            }) { Text("导出 ZIP") }
-            TextButton(enabled = !busy, onClick = { export(null) }) { Text("分享") }
+            }) { Text(bi("导出 ZIP", "Export ZIP")) }
+            TextButton(enabled = !busy, onClick = { export(null) }) { Text(bi("分享", "Share")) }
         }
-        if (busy || note.isNotEmpty()) SkinHint(if (busy) "正在生成皮肤包…" else note)
+        if (busy || note.isNotEmpty()) SkinHint(if (busy) bi("正在生成皮肤包…", "Preparing skin package…") else note)
     }
 }

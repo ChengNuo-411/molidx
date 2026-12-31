@@ -4,6 +4,9 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.molidx.shared.Prompts
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -23,19 +26,20 @@ data class ChatMessage(
 /** 一个本地会话（桌宠对话与浮窗问答都落盘，关掉浮窗不丢） */
 data class ChatSession(
     val id: String = UUID.randomUUID().toString(),
-    val title: String = "和茉莉的对话",
+    val title: String = DEFAULT_CHAT_TITLE,
     val personaId: String = PresetPersonas.DEFAULT_ID,
     val messages: List<ChatMessage> = emptyList(),
     val updatedAt: Long = System.currentTimeMillis(),
     val modelProfileId: String? = null,
     val thinkingMode: String? = null,
+    val titleEdited: Boolean? = null, // null 仅用于识别未迁移的旧记录
 )
 
 /** null 是旧版缺失字段；空串表示创建时未配置，已删除的非空 ID 更不能回退到另一家。 */
 private fun ChatSession.withDefaults(defaults: Settings): ChatSession = copy(
     modelProfileId = modelProfileId ?: defaults.defaultProfileId,
     thinkingMode = thinkingMode ?: Prompts.normalizeThinking(defaults.thinkingMode),
-)
+).migrateTitle()
 
 internal fun ChatSession.selectedProfile(profiles: List<ModelProfile>): ModelProfile? =
     profiles.firstOrNull { it.id.isNotBlank() && it.id == modelProfileId }
@@ -48,9 +52,11 @@ class ChatStore(directory: File, private val currentSettings: () -> Settings) {
     private val gson = Gson()
     private val mutex = Mutex()
     private val listType = object : TypeToken<List<ChatSession>>() {}.type
+    private val _revision = MutableStateFlow(0L)
+    internal val revision: StateFlow<Long> = _revision.asStateFlow()
 
     suspend fun sessions(): List<ChatSession> = withContext(Dispatchers.IO) {
-        mutex.withLock { loadLocked().sortedByDescending { it.updatedAt } }
+        sortedChats(mutex.withLock { loadLocked() }, "last", ascending = false)
     }
 
     suspend fun session(id: String): ChatSession? = withContext(Dispatchers.IO) {
@@ -83,8 +89,8 @@ class ChatStore(directory: File, private val currentSettings: () -> Settings) {
             if (idx < 0 && !createIfMissing) return@withLock null
             val base = if (idx >= 0) list[idx] else ChatSession(id = sessionId).withDefaults(currentSettings())
             val msgs = base.messages + message
-            val title = if (base.title == "和茉莉的对话" && message.role == "user" && message.content.isNotBlank()) {
-                message.content.trim().take(18)
+            val title = if (message.role == "user" && message.content.isNotBlank() && base.hasPlaceholderTitle) {
+                chatTitle(message.content).ifEmpty { DEFAULT_CHAT_TITLE }
             } else base.title
             val updated = base.copy(title = title, messages = msgs, updatedAt = System.currentTimeMillis())
             if (idx >= 0) list[idx] = updated else list.add(updated)
@@ -98,6 +104,20 @@ class ChatStore(directory: File, private val currentSettings: () -> Settings) {
             val s = ChatSession(personaId = personaId).withDefaults(defaults)
             saveLocked(loadLocked() + s)
             s
+        }
+    }
+
+    /** 只写标题，保留并发追加的消息及活动时间；不复活已删除的会话。 */
+    suspend fun rename(id: String, title: String): ChatSession? = withContext(Dispatchers.IO) {
+        val name = chatTitle(title).ifEmpty { return@withContext null }
+        mutex.withLock {
+            val list = loadLocked().toMutableList()
+            val idx = list.indexOfFirst { it.id == id }
+            if (idx < 0) return@withLock null
+            val updated = list[idx].copy(title = name, titleEdited = true)
+            list[idx] = updated
+            saveLocked(list)
+            updated
         }
     }
 
@@ -134,7 +154,11 @@ class ChatStore(directory: File, private val currentSettings: () -> Settings) {
             val list = loadLocked().toMutableList()
             val idx = list.indexOfFirst { it.id == sessionId }
             if (idx >= 0) {
-                list[idx] = list[idx].copy(messages = emptyList(), updatedAt = System.currentTimeMillis())
+                val session = list[idx]
+                list[idx] = session.copy(
+                    title = if (session.titleEdited == true) session.title else DEFAULT_CHAT_TITLE,
+                    messages = emptyList(), updatedAt = System.currentTimeMillis(),
+                )
                 saveLocked(list)
             }
         }
@@ -147,7 +171,7 @@ class ChatStore(directory: File, private val currentSettings: () -> Settings) {
         } catch (_: Exception) {
             emptyList()
         }
-        if (sessions.none { it.modelProfileId == null || it.thinkingMode == null }) return sessions
+        if (sessions.none { it.modelProfileId == null || it.thinkingMode == null || it.titleEdited == null }) return sessions
         return sessions.map { it.withDefaults(legacyDefaults) }.also { saveLocked(it) }
     }
 
@@ -158,5 +182,6 @@ class ChatStore(directory: File, private val currentSettings: () -> Settings) {
             tmp.copyTo(file, overwrite = true)
             tmp.delete()
         }
+        _revision.value++
     }
 }

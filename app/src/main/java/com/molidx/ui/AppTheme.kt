@@ -54,6 +54,22 @@ fun fontWeightFor(weight: Int): FontWeight = when (weight) {
 
 /** 设置页、导航、浮窗共用的少量中英切换词典；未收录的字符串保持原文 */
 private val EN = mapOf(
+    "开心小跳" to "Jump",
+    "双手献花" to "Offer flower",
+    "挥手" to "Wave",
+    "好奇歪头" to "Head tilt",
+    "左右张望" to "Look around",
+    "低头闻花" to "Smell flower",
+    "开心摇摆" to "Sway",
+    "偷偷回眸" to "Peek",
+    "惊讶后仰" to "Startle",
+    "拖动失衡" to "Stumble",
+    "打盹惊醒" to "Doze off",
+    "整理头花" to "Adjust flower",
+    "收藏优先" to "Favorites first",
+    "最近导入" to "Newest",
+    "名称" to "Name",
+    "体积" to "Size",
     "解释" to "Explain", "人格" to "Persona", "对话" to "Chat", "卡片库" to "Cards", "复习" to "Review", "设置" to "Settings",
     "桌宠陪聊 · 浮窗查词解题 · 全在浮窗内" to "Desktop pet · overlay lookup & solver",
     "模型选择" to "Models", "截图方式" to "Capture", "浮窗设置" to "Overlay", "界面设置" to "Interface",
@@ -138,6 +154,9 @@ private val EN = mapOf(
     "截屏授权（双击框选用）" to "Screen capture", "模型 API Key" to "API Key", "去开启" to "Enable",
     "启动茉莉花浮窗" to "Start overlay", "停止茉莉花浮窗" to "Stop overlay",
 )
+
+/** Keep translated labels separate from stable stored values and user content. */
+fun bi(zh: String, en: String): String = if (AppLanguage == "en") en else zh
 
 fun tr(zh: String): String = if (AppLanguage == "en") EN[zh] ?: zh else zh
 

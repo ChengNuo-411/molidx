@@ -17,6 +17,8 @@ data class ModelProfile(
     val apiBase: String,
     val model: String,
     val visionModel: String,
+    /** 只对应此配置的对话模型，单位为 token；服务商未明确给出时保持未知。 */
+    val contextTokens: Int? = null,
 )
 
 internal object ModelProfiles {
@@ -35,6 +37,7 @@ internal object ModelProfiles {
             id = UUID.randomUUID().toString(), name = profile.name.trim(),
             providerId = profile.providerId.trim(), apiBase = profile.apiBase.trim(),
             model = profile.model.trim(), visionModel = profile.visionModel.trim(),
+            contextTokens = profile.contextTokens?.takeIf { it > 0 },
         )
     }
 
@@ -49,6 +52,7 @@ internal object ModelProfiles {
                 put("apiBase", p.apiBase)
                 put("model", p.model)
                 put("visionModel", p.visionModel)
+                p.contextTokens?.takeIf { it > 0 }?.let { put("contextTokens", it) }
             })
         }
         return JSONObject().put("profiles", profiles).put("defaultProfileId", settings.defaultProfileId).toString()
@@ -63,6 +67,7 @@ internal object ModelProfiles {
                 id = p.getString("id"), name = p.getString("name"), providerId = p.getString("providerId"),
                 apiProtocol = p.getString("apiProtocol"), apiBase = p.getString("apiBase"),
                 model = p.getString("model"), visionModel = p.getString("visionModel"),
+                contextTokens = (p.opt("contextTokens") as? Int)?.takeIf { it > 0 },
             )
         }
         require(entries.all { it.id.isNotBlank() } && entries.distinctBy { it.id }.size == entries.size)
@@ -104,7 +109,7 @@ internal object ModelProfiles {
                 val key = LlmClient.normalizeKey(scoped.ifBlank {
                     if (provider == current) string("apiKey") else ""
                 })
-                if (LlmClient.keyError(key) != null) continue
+                if (key.isEmpty() || LlmClient.keyError(key) != null) continue
                 // 切换服务商期间全局键可能仍指向上一家，不把它用于当前端点。
                 if (scoped.isBlank() && providers.any { other ->
                         other != provider && LlmClient.normalizeKey(string(OLD_KEY + other)) == key

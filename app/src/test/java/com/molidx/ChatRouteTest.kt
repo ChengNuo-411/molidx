@@ -1,10 +1,12 @@
 package com.molidx
 
+import com.molidx.data.ChatMessage
 import com.molidx.data.ChatSession
 import com.molidx.data.ModelProfile
 import com.molidx.data.Settings
 import com.molidx.shared.ApiProtocol
 import com.molidx.shared.ChatClient
+import com.molidx.shared.ChatContext
 import com.molidx.shared.LlmClient
 import com.molidx.shared.ProviderPresets
 import java.net.InetAddress
@@ -71,11 +73,24 @@ class ChatRouteTest {
             assertEquals(listOf("server-only"), models.models)
             val chosen = b.copy(apiBase = base, model = models.models.single())
             val route = requireNotNull(resolveChatRoute(s.copy(modelProfiles = listOf(a, chosen)), chat, event))
-            val result = ChatClient.chat("local-fixture", route.profile.model, "", listOf(ChatClient.Msg("user", "hello")),
+            val source = listOf(ChatMessage(role = "user", content = "old".repeat(32000)),
+                ChatMessage(role = "assistant", content = "orphan-if-split")) +
+                (1..15).flatMap { listOf(ChatMessage(role = "user", content = "user-$it"),
+                    ChatMessage(role = "assistant", content = "reply-$it")) }
+            val budget = ChatContext(source, "persona", 256, 16 * 1024)
+            assertEquals(2, budget.usage("hello").omitted)
+            val result = ChatClient.chat("local-fixture", route.profile.model, "persona", budget.request("hello"),
                 apiBase = route.profile.apiBase, protocol = ApiProtocol.fromId(route.profile.apiProtocol),
                 reasoningEffort = route.effort, onDelta = {})
             assertEquals(ChatClient.Result.Ok("ok"), result)
             val request = received.remove()
+            val sent = request.getJSONArray("messages")
+            assertEquals(32, sent.length()) // system, 15 complete rounds, draft
+            assertEquals("persona", sent.getJSONObject(0).getString("content"))
+            assertEquals("user-1", sent.getJSONObject(1).getString("content"))
+            assertEquals("reply-15", sent.getJSONObject(30).getString("content"))
+            assertEquals("hello", sent.getJSONObject(31).getString("content"))
+            assertFalse(sent.toString().contains("orphan-if-split"))
             assertEquals("server-only", request.getString("model"))
             assertEquals("high", request.getString("reasoning_effort"))
             assertTrue(LlmClient.listModels(ApiProtocol.OPENAI, "$base/empty", "local-fixture") is LlmClient.ModelsResult.Err)

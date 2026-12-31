@@ -80,23 +80,23 @@ private fun SkinRow(entry: SkinEntry, current: Boolean, refresh: Int, details: (
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SkinThumb(entry, refresh)
             Column(Modifier.weight(1f)) {
-                Text(entry.displayName(CubismBackend.available), fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                Text(entry.skinLabel(), fontSize = 14.sp, fontWeight = FontWeight.Bold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 SkinHint(when {
-                    !available -> "已保留 · 需 Core 版"
-                    current -> "使用中 · 点击查看详情"
-                    entry.isBuiltin -> "内置 · 预览与详情"
+                    !available -> bi("已保留 · 需 Core 版", "Saved · Core required")
+                    current -> bi("使用中 · 点击查看详情", "Active · Tap for details")
+                    entry.isBuiltin -> bi("内置 · 预览与详情", "Built-in · Preview")
                     else -> "Live2D · ${entry.sizeBytes / 1024} KiB"
                 })
             }
             if (favorite != null) TextButton(onClick = favorite, modifier = Modifier.size(48.dp).semantics {
-                contentDescription = if (entry.favorite) "取消收藏" else "收藏"
+                contentDescription = if (entry.favorite) bi("取消收藏", "Remove from favorites") else bi("收藏", "Favorite")
             },
                 contentPadding = PaddingValues(0.dp)) {
                 Text(if (entry.favorite) "★" else "☆", fontSize = 22.sp)
             }
-            if (current || !available) TextButton(onClick = details) { Text("详情") }
-            else OutlinedButton(onClick = select) { Text("使用") }
+            if (current || !available) TextButton(onClick = details) { Text(bi("详情", "Details")) }
+            else OutlinedButton(onClick = select) { Text(bi("使用", "Use")) }
         }
     }
 }
@@ -111,7 +111,7 @@ internal fun SkinLibraryPage(library: SkinLibrary, store: SkinLibraryStore) {
     var refresh by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<String?>(null) }
     var quota by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf(store.startupNotice.orEmpty()) }
+    var result by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
     val current = library.entry(library.currentSkinId)
     val entries = remember(library.skins, builtin, order) { library.catalog(builtin, order) }
@@ -119,60 +119,61 @@ internal fun SkinLibraryPage(library: SkinLibrary, store: SkinLibraryStore) {
     val index = page.coerceAtMost(last)
     val used = store.usedBytes()
     fun use(entry: SkinEntry) = scope.launch {
-        result = if (commands.run { store.select(entry.id) }) "已切换：${store.displayName(entry)}" else "切换失败，请检查文件或引擎。"
+        result = if (commands.run { store.select(entry.id) }) bi("已切换：${entry.skinLabel()}", "Now using ${entry.skinLabel()}") else bi("切换失败，请检查文件或引擎。", "Could not switch. Check the file and engine.")
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("当前使用", fontWeight = FontWeight.Bold)
+        Text(bi("当前使用", "Active skin"), fontWeight = FontWeight.Bold)
         if (current != null) {
             val fallback = current.requiresCore && !CubismBackend.available
             val active = if (fallback) library.entry(SkinLibrary.BUILTIN_LAYERED) ?: current else current
             SkinRow(active, true, refresh, { selected = active.id }, {})
-            if (fallback) SkinHint("已记住「${current.name}」。轻量版暂时使用动态露铃。")
+            if (fallback) SkinHint(bi("已记住「${current.name}」。轻量版暂时使用动态露铃。", "“${current.name}” is saved. The light version uses animated Dew for now."))
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (CubismBackend.available) ImportSkin(store) { result = it }
-            TextButton(onClick = { quota = true }) { Text("调整配额") }
+            TextButton(onClick = { quota = true }) { Text(bi("调整配额", "Storage limit")) }
             if (CubismBackend.available) TextButton(enabled = !checking, onClick = {
                 checking = true
                 scope.launch {
                     try {
-                        result = withContext(Dispatchers.IO) { SkinLoad.serialized { checkDewCore(context) } }
+                        result = withContext(Dispatchers.IO) { SkinLoad.serialized { skinStatus(checkDewCore(context)) } }
                     } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { result = "内置引擎自检失败，请检查安装包与设备兼容性。" }
-                    catch (_: LinkageError) { result = "无法加载 Core，请使用 ARM64 设备。" }
+                    catch (_: Exception) { result = bi("内置引擎自检失败，请检查安装包与设备兼容性。", "Engine test failed. Check the installation and device compatibility.") }
+                    catch (_: LinkageError) { result = bi("无法加载 Core，请使用 ARM64 设备。", "Core could not load. Use an ARM64 device.") }
                     finally { checking = false }
                 }
-            }) { Text(if (checking) "检查中…" else "内置引擎自检") }
+            }) { Text(if (checking) bi("检查中…", "Checking…") else bi("内置引擎自检", "Test built-in engine")) }
         }
-        SkinHint("已用 ${used / 1024} KiB · 剩余 ${(library.quotaBytes - used).coerceAtLeast(0) / MIB} MiB · 配额 ${library.quotaBytes / MIB} MiB")
-        SkinHint(if (CubismBackend.available) "标准 Live2D ZIP，最大 32 MiB。导入通过试绘后自动切换。"
-            else "轻量版保留外部皮肤。导入或运行外部 Live2D 需要 Core 版。")
+        SkinHint(bi("已用 ${used / 1024} KiB · 剩余 ${(library.quotaBytes - used).coerceAtLeast(0) / MIB} MiB · 配额 ${library.quotaBytes / MIB} MiB", "${used / 1024} KiB used · ${(library.quotaBytes - used).coerceAtLeast(0) / MIB} MiB free · ${library.quotaBytes / MIB} MiB limit"))
+        SkinHint(if (CubismBackend.available) bi("标准 Live2D ZIP，最大 32 MiB。导入通过试绘后自动切换。", "Standard Live2D ZIP, up to 32 MiB. A successful test render activates the skin.")
+            else bi("轻量版保留外部皮肤。导入或运行外部 Live2D 需要 Core 版。", "Imported skins are saved. Use the Core version to import or run external Live2D models."))
+        if (result.isBlank()) store.startupNotice?.let { SkinHint(skinStatus(it)) }
         if (result.isNotBlank()) Text(result, fontSize = 13.sp, color = JasmineGreen)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(builtin, { builtin = true; page = 0 }, { Text("内置皮肤") })
-            FilterChip(!builtin, { builtin = false; page = 0 }, { Text("我的皮肤 · ${library.skins.count { !it.isBuiltin }}") })
+            FilterChip(builtin, { builtin = true; page = 0 }, { Text(bi("内置皮肤", "Built-in")) })
+            FilterChip(!builtin, { builtin = false; page = 0 }, { Text(bi("我的皮肤 · ${library.skins.count { !it.isBuiltin }}", "My skins · ${library.skins.count { !it.isBuiltin }}")) })
         }
-        if (entries.isEmpty()) SkinHint("还没有自制皮肤。导入后可在此预览、收藏和分享。")
+        if (entries.isEmpty()) SkinHint(bi("还没有自制皮肤。导入后可在此预览、收藏和分享。", "No imported skins yet. Preview, favorite and share them here after import."))
         else Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SkinOrder.entries.forEach { sort ->
-                FilterChip(order == sort, { order = sort; page = 0 }, { Text(sort.label) })
+                FilterChip(order == sort, { order = sort; page = 0 }, { Text(tr(sort.label)) })
             }
         }
         // The settings host already scrolls. Paging bounds thumbnail memory without an unbounded nested list.
         entries.drop(index * SKINS_PER_PAGE).take(SKINS_PER_PAGE).forEach { entry ->
             key(entry.id, entry.fileName) {
                 SkinRow(entry, entry.id == library.currentSkinId, refresh, { selected = entry.id }, { use(entry) }) {
-                    scope.launch { if (!commands.run { store.toggleFavorite(entry.id) }) result = "收藏保存失败。" }
+                    scope.launch { if (!commands.run { store.toggleFavorite(entry.id) }) result = bi("收藏保存失败。", "Could not save favorites.") }
                 }
             }
         }
         if (last > 0) Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(enabled = index > 0, onClick = { page = index - 1 }) { Text("上一页") }
+            TextButton(enabled = index > 0, onClick = { page = index - 1 }) { Text(bi("上一页", "Previous")) }
             Text("${index + 1} / ${last + 1}")
-            TextButton(enabled = index < last, onClick = { page = index + 1 }) { Text("下一页") }
+            TextButton(enabled = index < last, onClick = { page = index + 1 }) { Text(bi("下一页", "Next")) }
         }
         OutlinedButton(onClick = { selected = SkinLibrary.BUILTIN_JASMINE }, modifier = Modifier.fillMaxWidth()) {
-            Text("小茉莉 · 试播新动作")
+            Text(bi("小茉莉 · 试播新动作", "Preview Jasmine’s new motions"))
         }
     }
     selected?.let { id -> library.entry(id)?.let { entry ->
@@ -180,7 +181,7 @@ internal fun SkinLibraryPage(library: SkinLibrary, store: SkinLibraryStore) {
             SkinDetail(entry, library.currentSkinId == id, store, { refresh++ }, { selected = null })
         }
     } }
-    if (quota) EditSkinText("调整配额（16–4096 MiB）", (library.quotaBytes / MIB).toString(), true, { quota = false }) {
+    if (quota) EditSkinText(bi("调整配额（16–4096 MiB）", "Storage limit (16–4096 MiB)"), (library.quotaBytes / MIB).toString(), true, { quota = false }) {
         it.toIntOrNull()?.let(store::setQuotaMiB) == true
     }
 }
@@ -195,7 +196,7 @@ private fun EditSkinText(title: String, initial: String, numeric: Boolean, close
         Column {
             OutlinedTextField(text, { if (it.length <= 80) text = it; failed = false }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text))
-            if (failed) SkinHint(if (numeric) "请检查额度范围，不能小于已用空间。" else "名称无效或保存失败。")
+            if (failed) SkinHint(if (numeric) bi("请检查额度范围，不能小于已用空间。", "Enter a valid limit no smaller than the space in use.") else bi("名称无效或保存失败。", "Invalid name or unable to save."))
         }
     }, confirmButton = {
         TextButton(enabled = !saving && text.isNotBlank(), onClick = {
@@ -205,8 +206,8 @@ private fun EditSkinText(title: String, initial: String, numeric: Boolean, close
                 if (commands.run { save(value) }) close() else failed = true
                 saving = false
             }
-        }) { Text("保存") }
-    }, dismissButton = { TextButton(onClick = close) { Text("取消") } })
+        }) { Text(bi("保存", "Save")) }
+    }, dismissButton = { TextButton(onClick = close) { Text(bi("取消", "Cancel")) } })
 }
 
 @Composable
@@ -220,7 +221,7 @@ private fun SkinPreview(entry: SkinEntry) {
     var last by remember { mutableStateOf<PetMotion?>(null) }
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         if (failed) {
-            SkinHint("预览加载失败，请执行皮肤自检。")
+            SkinHint(bi("预览加载失败，请执行皮肤自检。", "Preview failed. Run a skin check."))
             return@Column
         }
         AndroidView(
@@ -236,14 +237,14 @@ private fun SkinPreview(entry: SkinEntry) {
             onRelease = { it.petMode = false; it.onPreviewFailure = null; preview = null },
             modifier = Modifier.size(190.dp),
         )
-        SkinHint("轻触或拖动试互动，不改变桌宠。")
+        SkinHint(bi("轻触或拖动试互动，不改变桌宠。", "Tap or drag to try it. Your active skin stays unchanged."))
         if (entry.id == SkinLibrary.BUILTIN_JASMINE) {
             PetMotion.entries.drop(5).chunked(3).forEach { row ->
                 Row(Modifier.fillMaxWidth()) {
                     row.forEach { motion ->
                         TextButton(onClick = { last = motion; preview?.previewMotion(motion) },
                             modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 1.dp)) {
-                            Text(motion.label, fontSize = 12.sp, fontWeight = if (motion == last) FontWeight.Bold else FontWeight.Normal)
+                            Text(tr(motion.label), fontSize = 12.sp, fontWeight = if (motion == last) FontWeight.Bold else FontWeight.Normal)
                         }
                     }
                 }
@@ -265,11 +266,11 @@ private fun SkinDetail(entry: SkinEntry, current: Boolean, store: SkinLibrarySto
     suspend fun checkSkin(openAfter: Boolean) {
         checking = true
         showPreview = false
-        result = "正在检查此皮肤…"
+        result = bi("正在检查此皮肤…", "Checking this skin…")
         try {
             result = withContext(Dispatchers.IO) {
                 SkinLoad.serialized {
-                    val report = probeSkin(context, entry)
+                    val report = skinStatus(probeSkin(context, entry))
                     if (entry.requiresCore) store.refreshThumbnail(entry)
                     report
                 }
@@ -277,9 +278,9 @@ private fun SkinDetail(entry: SkinEntry, current: Boolean, store: SkinLibrarySto
             refresh()
             showPreview = openAfter && available
         } catch (e: CancellationException) { throw e }
-        catch (e: IllegalArgumentException) { result = e.message ?: "模型不兼容，请检查资源。" }
-        catch (_: Exception) { result = "读取失败，请重新导入完整皮肤包。" }
-        catch (_: LinkageError) { result = "无法加载 Core，请检查设备架构。" }
+        catch (e: IllegalArgumentException) { result = e.message?.let(::skinStatus) ?: bi("模型不兼容，请检查资源。", "Incompatible model. Check the assets.") }
+        catch (_: Exception) { result = bi("读取失败，请重新导入完整皮肤包。", "Read failed. Import the complete package again.") }
+        catch (_: LinkageError) { result = bi("无法加载 Core，请检查设备架构。", "Could not load Core. Check your device architecture.") }
         finally { checking = false }
     }
     // Legacy archives have no PNG. Backfill only when explicitly opened, never while scrolling.
@@ -291,26 +292,26 @@ private fun SkinDetail(entry: SkinEntry, current: Boolean, store: SkinLibrarySto
         }
     }
     AlertDialog(onDismissRequest = close, title = {
-        Text(store.displayName(entry), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(entry.skinLabel(), maxLines = 2, overflow = TextOverflow.Ellipsis)
     }, text = {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (showPreview) SkinPreview(entry)
-            if (!available) SkinHint("轻量版不能试绘外部模型，请使用 Core ARM64 版。")
+            if (!available) SkinHint(bi("轻量版不能试绘外部模型，请使用 Core ARM64 版。", "Use the Core ARM64 version to preview imported models."))
             if (available && !showPreview && !checking) {
-                TextButton(onClick = { showPreview = true }) { Text("重新预览") }
+                TextButton(onClick = { showPreview = true }) { Text(bi("重新预览", "Show preview")) }
             }
             if (!entry.isBuiltin) {
-                SkinHint("Live2D · ${entry.sizeBytes / 1024} KiB · ${entry.version.ifBlank { "未标注版本" }}")
-                SkinHint("作者：${entry.author.ifBlank { "未标注" }}")
+                SkinHint("Live2D · ${entry.sizeBytes / 1024} KiB · ${entry.version.ifBlank { bi("未标注版本", "No version") }}")
+                SkinHint(bi("作者：${entry.author.ifBlank { "未标注" }}", "Author: ${entry.author.ifBlank { "Unknown" }}"))
                 if (entry.description.isNotBlank()) SkinHint(entry.description)
             }
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 TextButton(enabled = !checking, onClick = {
                     scope.launch { checkSkin(openAfter = false) }
-                }) { Text(if (current) "当前皮肤自检" else "此皮肤自检") }
+                }) { Text(if (current) bi("当前皮肤自检", "Test active skin") else bi("此皮肤自检", "Test skin")) }
                 if (!entry.isBuiltin) {
-                    TextButton(onClick = { editing = true }) { Text("重命名") }
-                    TextButton(enabled = !checking, onClick = { deleting = true }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { editing = true }) { Text(bi("重命名", "Rename")) }
+                    TextButton(enabled = !checking, onClick = { deleting = true }) { Text(bi("删除", "Delete"), color = MaterialTheme.colorScheme.error) }
                 }
             }
             if (result.isNotBlank()) SkinHint(result)
@@ -319,20 +320,20 @@ private fun SkinDetail(entry: SkinEntry, current: Boolean, store: SkinLibrarySto
     }, confirmButton = {
         if (!current && available) TextButton(enabled = !checking, onClick = {
             scope.launch {
-                if (commands.run { store.select(entry.id) }) close() else result = "无法切换，请检查模型文件。"
+                if (commands.run { store.select(entry.id) }) close() else result = bi("无法切换，请检查模型文件。", "Could not switch. Check the model file.")
             }
-        }) { Text("使用此皮肤") }
-    }, dismissButton = { TextButton(onClick = close) { Text("关闭") } })
-    if (editing) EditSkinText("重命名", entry.name, false, { editing = false }) { store.rename(entry.id, it) }
-    if (deleting) AlertDialog(onDismissRequest = { deleting = false }, title = { Text("删除皮肤？") }, text = {
-        val fallback = if (current) "将切回「${SkinLibrary.JASMINE_NAME}」。" else ""
-        Text("仅删除应用内「${entry.name}」副本，原文件不变。$fallback")
+        }) { Text(bi("使用此皮肤", "Use this skin")) }
+    }, dismissButton = { TextButton(onClick = close) { Text(bi("关闭", "Close")) } })
+    if (editing) EditSkinText(bi("重命名", "Rename"), entry.name, false, { editing = false }) { store.rename(entry.id, it) }
+    if (deleting) AlertDialog(onDismissRequest = { deleting = false }, title = { Text(bi("删除皮肤？", "Delete skin?")) }, text = {
+        val fallback = if (current) bi("将切回「${SkinLibrary.JASMINE_NAME}」。", " Jasmine will be restored.") else ""
+        Text(bi("仅删除应用内「${entry.name}」副本，原文件不变。$fallback", "Only the in-app copy of “${entry.name}” will be removed. The original file stays intact.$fallback"))
     }, confirmButton = {
         TextButton(onClick = {
             deleting = false
             scope.launch {
-                if (commands.run { store.remove(entry.id) }) close() else result = "删除失败，已保留原皮肤。"
+                if (commands.run { store.remove(entry.id) }) close() else result = bi("删除失败，已保留原皮肤。", "Could not delete the skin. It has been kept.")
             }
-        }) { Text("删除") }
-    }, dismissButton = { TextButton(onClick = { deleting = false }) { Text("取消") } })
+        }) { Text(bi("删除", "Delete")) }
+    }, dismissButton = { TextButton(onClick = { deleting = false }) { Text(bi("取消", "Cancel")) } })
 }

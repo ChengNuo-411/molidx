@@ -59,6 +59,10 @@ data class Settings(
     val dynamicSkin: Boolean = true,
     val petModel: String = BuiltinModel.JASMINE.key,
     val importedPet: String = "",
+    /** 全局对话预算，单位 K（1024 tokens）；不是服务商报告的模型上限。 */
+    val contextK: Int = 256,
+    val chatSort: String = "last",
+    val chatAscending: Boolean = false,
 ) {
     /** 查词、解题从同一份默认配置派生字段，不另存一套可漂移的模型参数。 */
     val defaultProfile: ModelProfile? get() = modelProfiles.firstOrNull { it.id == defaultProfileId }
@@ -157,6 +161,18 @@ class SettingsStore internal constructor(
         return commitProfiles(next) { putString(ModelProfiles.keySlot(entry.id), secret) }
     }
 
+    /** 成功重新获取列表后只刷新发起请求的配置；同地址、同模型也可能属于不同账号。 */
+    @Synchronized
+    fun refreshContextLimit(profileId: String, limits: Map<String, Int>): Boolean {
+        val old = current()
+        val profile = old.modelProfiles.firstOrNull { it.id == profileId } ?: return false
+        val limit = limits[profile.model]?.takeIf { it > 0 }
+        if (limit == profile.contextTokens) return true
+        return commitProfiles(old.copy(modelProfiles = old.modelProfiles.map {
+            if (it.id == profileId) it.copy(contextTokens = limit) else it
+        }))
+    }
+
     @Synchronized
     fun setDefaultProfile(id: String): Boolean {
         val old = current()
@@ -188,6 +204,9 @@ class SettingsStore internal constructor(
         return true
     }
 
+    private fun validChatSort(value: String?): String =
+        value?.takeIf { it == "first" || it == "name" || it == "count" } ?: "last"
+
     @Synchronized
     fun update(transform: (Settings) -> Settings) {
         val prev = current()
@@ -196,6 +215,8 @@ class SettingsStore internal constructor(
             // 普通设置不得借旧快照覆写模型库，或对用户输入的模型名套用预设迁移。
             modelProfiles = prev.modelProfiles,
             defaultProfileId = prev.defaultProfileId,
+            contextK = next0.contextK.coerceIn(16, 1024),
+            chatSort = validChatSort(next0.chatSort),
             jasmineAlpha = next0.jasmineAlpha.coerceIn(0.25f, 1f),
             panelAlpha = next0.panelAlpha.coerceIn(0.25f, 1f),
             thinkingMode = Prompts.normalizeThinking(next0.thinkingMode),
@@ -244,6 +265,9 @@ class SettingsStore internal constructor(
             .putBoolean("dynamicSkin", next.dynamicSkin)
             .putString("petModel", next.petModel)
             .putString("importedPet", next.importedPet)
+            .putInt("contextK", next.contextK)
+            .putString("chatSort", next.chatSort)
+            .putBoolean("chatAscending", next.chatAscending)
             .apply()
     }
 
@@ -285,6 +309,10 @@ class SettingsStore internal constructor(
             petModel = prefs.getString("petModel", null)
                 ?: if (prefs.contains("dynamicSkin")) "" else BuiltinModel.JASMINE.key,
             importedPet = prefs.getString("importedPet", "").orEmpty(),
+            // 类型错误仅回退该项，避免影响同一份偏好中的其它设置。
+            contextK = runCatching { prefs.getInt("contextK", 256) }.getOrDefault(256).coerceIn(16, 1024),
+            chatSort = validChatSort(runCatching { prefs.getString("chatSort", null) }.getOrNull()),
+            chatAscending = runCatching { prefs.getBoolean("chatAscending", false) }.getOrDefault(false),
         )
     }
 }
